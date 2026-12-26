@@ -1,4 +1,12 @@
-# hajimu_engine_3d  v2.0.0
+# hajimu_engine_3d  v2.0.1
+
+**v2.0.1** | ブルーム処理で原画を保持。RGBの行境界と親子ノードの座標変換・寿命管理を修正。
+
+```sh
+hajimu pkg add engine_3d
+hajimu pkg audit
+```
+
 
 > **はじむ言語**向け Unity レベル 3D エンジン — SDL2 + OpenGL 3.3 Core Profile
 
