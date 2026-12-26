@@ -63,7 +63,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update -q
-          sudo apt-get install -y libsdl2-dev libgl1-mesa-dev
+          sudo apt-get install -y libsdl2-dev libgl1-mesa-dev xvfb xauth
 
       # ── macOS / Linux ─────────────────────────────────
       - name: ビルド (macOS / Linux)
@@ -73,6 +73,13 @@ jobs:
             -DHAJIMU_INCLUDE_DIR=$PWD/include \
             -DCMAKE_BUILD_TYPE=Release
           cmake --build build
+
+      - name: OpenGL regression (software rendering)
+        if: runner.os == 'Linux'
+        run: |
+          cmake -B build -DENGINE_GL_TESTS=ON
+          cmake --build build
+          LIBGL_ALWAYS_SOFTWARE=1 xvfb-run -a ctest --test-dir build --output-on-failure
 
       # ── Windows (MSYS2 MINGW64 + SDL2) ────────────────
       - name: MSYS2 セットアップ (Windows)

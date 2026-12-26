@@ -1242,7 +1242,7 @@ bool eng3d_update(ENG_3D* ctx){
             ctx->w=e.window.data1; ctx->h=e.window.data2;
             glViewport(0,0,ctx->w,ctx->h);
         }
-        if(e.type==SDL_MOUSEMOTION){ctx->mdx=(float)e.motion.xrel;ctx->mdy=(float)e.motion.yrel;}
+        if(e.type==SDL_MOUSEMOTION){ctx->mdx+=(float)e.motion.xrel;ctx->mdy+=(float)e.motion.yrel;}
         if(e.type==SDL_MOUSEWHEEL) ctx->scroll+=(float)e.wheel.y;
     }
     int mx,my; ctx->mouse_btn=SDL_GetMouseState(&mx,&my);
@@ -1411,15 +1411,11 @@ static void set_lighting_uniforms(ENG_3D* ctx,unsigned int prog){
  * 内部: メッシュ描画
  * ══════════════════════════════════════════════════════*/
 static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
-    ENG_3D_MeshID mesh_id,
-    float px,float py,float pz,
-    float rx,float ry,float rz,
-    float sx,float sy,float sz)
+                               ENG_3D_MeshID mesh_id, const mat4 model)
 {
     if(mesh_id<1||mesh_id>ENG_3D_MAX_MESHES||!ctx->meshes[mesh_id-1].used)return;
     Mesh3D* m=&ctx->meshes[mesh_id-1];
-    mat4 model,mvp,tmp;
-    m4_trs(model,px,py,pz,rx,ry,rz,sx,sy,sz);
+    mat4 mvp,tmp;
     m4_mul(tmp,ctx->mat_view,model); m4_mul(mvp,ctx->mat_proj,tmp);
     float nm[9]; m4_normal(nm,model);
     UM4(prog,"uMVP",mvp); UM4(prog,"uModel",model);
@@ -1488,18 +1484,11 @@ void eng3d_begin(ENG_3D* ctx,float r,float g,float b){
     set_lighting_uniforms(ctx,ctx->shader_main);
 }
 
-void eng3d_draw(ENG_3D* ctx,ENG_3D_MeshID mesh_id,
-    float px,float py,float pz,
-    float rx,float ry,float rz,
-    float sx,float sy,float sz)
-{
-    if(!ctx)return;
-    if(sx==0&&sy==0&&sz==0){sx=sy=sz=1.f;}
+static void draw_model(ENG_3D* ctx, ENG_3D_MeshID mesh_id, const mat4 model) {
     /* シャドウパス */
     if(ctx->shadow_on&&mesh_id>=1&&mesh_id<=ENG_3D_MAX_MESHES
        &&ctx->meshes[mesh_id-1].used&&ctx->meshes[mesh_id-1].cast_shadow)
     {
-        mat4 model; m4_trs(model,px,py,pz,rx,ry,rz,sx,sy,sz);
         glBindFramebuffer(GL_FRAMEBUFFER,ctx->shadow_fbo);
         glViewport(0,0,SHADOW_MAP_W,SHADOW_MAP_H);
         glClear(GL_DEPTH_BUFFER_BIT);
@@ -1516,8 +1505,21 @@ void eng3d_draw(ENG_3D* ctx,ENG_3D_MeshID mesh_id,
         glViewport(0,0,ctx->w,ctx->h);
         glUseProgram(ctx->shader_main);
     }
-    draw_mesh_internal(ctx,ctx->shader_main,mesh_id,px,py,pz,rx,ry,rz,sx,sy,sz);
+    draw_mesh_internal(ctx,ctx->shader_main,mesh_id,model);
 }
+
+void eng3d_draw(ENG_3D* ctx,ENG_3D_MeshID mesh_id,
+    float px,float py,float pz,
+    float rx,float ry,float rz,
+    float sx,float sy,float sz)
+{
+    if(!ctx)return;
+    if(sx==0&&sy==0&&sz==0){sx=sy=sz=1.f;}
+    mat4 model;
+    m4_trs(model,px,py,pz,rx,ry,rz,sx,sy,sz);
+    draw_model(ctx,mesh_id,model);
+}
+
 
 void eng3d_end(ENG_3D* ctx){
     if(ctx->bloom_on){
@@ -1670,8 +1672,26 @@ ENG_3D_NodeID eng3d_node_create(ENG_3D* ctx){
     }
     return 0;
 }
-void eng3d_node_destroy(ENG_3D* ctx,ENG_3D_NodeID id){if(id<1||id>ENG_3D_MAX_NODES)return;memset(&ctx->nodes[id-1],0,sizeof(SceneNode));}
-void eng3d_node_parent(ENG_3D* ctx,ENG_3D_NodeID child,ENG_3D_NodeID parent){if(child<1||child>ENG_3D_MAX_NODES)return;ctx->nodes[child-1].parent=(parent>=1&&parent<=ENG_3D_MAX_NODES)?(int)(parent-1):-1;}
+static bool live_node(ENG_3D* ctx, ENG_3D_NodeID id) {
+    return ctx && id >= 1 && id <= ENG_3D_MAX_NODES && ctx->nodes[id-1].used;
+}
+
+void eng3d_node_destroy(ENG_3D* ctx, ENG_3D_NodeID id) {
+    if (!live_node(ctx,id)) return;
+    for (int i=0; i<ENG_3D_MAX_NODES; ++i)
+        if (ctx->nodes[i].used && ctx->nodes[i].parent == (int)id-1)
+            ctx->nodes[i].parent = -1;
+    memset(&ctx->nodes[id-1],0,sizeof(SceneNode));
+}
+
+void eng3d_node_parent(ENG_3D* ctx,ENG_3D_NodeID child,ENG_3D_NodeID parent) {
+    if (!live_node(ctx,child)) return;
+    if (!parent) { ctx->nodes[child-1].parent = -1; return; }
+    if (!live_node(ctx,parent)) return;
+    for (int i=(int)parent-1; i >= 0; i=ctx->nodes[i].parent)
+        if (i == (int)child-1) return;
+    ctx->nodes[child-1].parent=(int)parent-1;
+}
 void eng3d_node_mesh  (ENG_3D* ctx,ENG_3D_NodeID id,ENG_3D_MeshID mesh){if(id<1||id>ENG_3D_MAX_NODES)return;ctx->nodes[id-1].mesh=mesh;}
 void eng3d_node_pos   (ENG_3D* ctx,ENG_3D_NodeID id,float x,float y,float z){if(id<1||id>ENG_3D_MAX_NODES)return;SceneNode*n=&ctx->nodes[id-1];n->lpos[0]=x;n->lpos[1]=y;n->lpos[2]=z;}
 void eng3d_node_rot   (ENG_3D* ctx,ENG_3D_NodeID id,float x,float y,float z){if(id<1||id>ENG_3D_MAX_NODES)return;SceneNode*n=&ctx->nodes[id-1];n->lrot[0]=x;n->lrot[1]=y;n->lrot[2]=z;}
@@ -1696,12 +1716,10 @@ void eng3d_node_draw(ENG_3D* ctx,ENG_3D_NodeID id){
     if(id<1||id>ENG_3D_MAX_NODES||!ctx->nodes[id-1].used||!ctx->nodes[id-1].active)return;
     mat4 wm; node_world_mat(ctx,id-1,wm);
     SceneNode* n=&ctx->nodes[id-1];
-    eng3d_draw(ctx,n->mesh,wm[12],wm[13],wm[14],
-               n->lrot[0],n->lrot[1],n->lrot[2],
-               n->lscale[0],n->lscale[1],n->lscale[2]);
+    draw_model(ctx,n->mesh,wm);
 }
 void eng3d_node_world_pos(ENG_3D* ctx,ENG_3D_NodeID id,float* x,float* y,float* z){
-    if(id<1||id>ENG_3D_MAX_NODES){if(x)*x=0;if(y)*y=0;if(z)*z=0;return;}
+    if(!live_node(ctx,id)){if(x)*x=0;if(y)*y=0;if(z)*z=0;return;}
     mat4 wm; node_world_mat(ctx,id-1,wm);
     if(x)*x=wm[12]; if(y)*y=wm[13]; if(z)*z=wm[14];
 }
@@ -1831,9 +1849,9 @@ ENG_3D_AABB eng3d_aabb_transform(ENG_3D_AABB aabb,
 /* ══════════════════════════════════════════════════════
  * 入力
  * ══════════════════════════════════════════════════════*/
-bool  eng3d_key        (ENG_3D* ctx,int sc){ return ctx->keys[sc]!=0; }
-bool  eng3d_key_down   (ENG_3D* ctx,int sc){ return ctx->keys[sc]&&!ctx->prev_keys[sc]; }
-bool  eng3d_key_up     (ENG_3D* ctx,int sc){ return !ctx->keys[sc]&&ctx->prev_keys[sc]; }
+bool  eng3d_key        (ENG_3D* ctx,int sc){ return ctx && ctx->keys && (unsigned)sc<SDL_NUM_SCANCODES && ctx->keys[sc]!=0; }
+bool  eng3d_key_down   (ENG_3D* ctx,int sc){ return eng3d_key(ctx,sc) && !ctx->prev_keys[sc]; }
+bool  eng3d_key_up     (ENG_3D* ctx,int sc){ return ctx && ctx->keys && (unsigned)sc<SDL_NUM_SCANCODES && !ctx->keys[sc] && ctx->prev_keys[sc]; }
 float eng3d_mouse_x    (ENG_3D* ctx){ return ctx->mx; }
 float eng3d_mouse_y    (ENG_3D* ctx){ return ctx->my; }
 float eng3d_mouse_dx   (ENG_3D* ctx){ return ctx->mdx; }
@@ -1846,7 +1864,8 @@ bool  eng3d_mouse_btn  (ENG_3D* ctx,int btn){
     return false;
 }
 bool  eng3d_mouse_btn_down(ENG_3D* ctx,int btn){
-    uint32_t mask=(btn==1)?SDL_BUTTON_LMASK:(btn==3)?SDL_BUTTON_RMASK:SDL_BUTTON_MMASK;
+    if (!ctx || btn < 1 || btn > 3) return false;
+    uint32_t mask=SDL_BUTTON(btn);
     return (ctx->mouse_btn&mask)&&!(ctx->prev_mouse_btn&mask);
 }
 void  eng3d_mouse_relative(ENG_3D* ctx,bool on){(void)ctx;SDL_SetRelativeMouseMode(on?SDL_TRUE:SDL_FALSE);}

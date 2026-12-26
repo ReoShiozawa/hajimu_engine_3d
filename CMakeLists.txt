@@ -60,3 +60,17 @@ endif()
 target_compile_options(engine_3d PRIVATE
     -O2 -Wall -Wextra -Wno-unused-parameter -Wno-missing-field-initializers
 )
+
+option(ENGINE_GL_TESTS "Build SDL/OpenGL regression tests (display required)" OFF)
+if(ENGINE_GL_TESTS AND UNIX)
+    enable_testing()
+    add_executable(scene_hierarchy tests/test_scene_hierarchy.c)
+    target_include_directories(scene_hierarchy PRIVATE include src ${SDL2_INCLUDE_DIRS})
+    target_link_libraries(scene_hierarchy PRIVATE engine_3d ${SDL2_LIBRARIES})
+    if(APPLE)
+        target_link_libraries(scene_hierarchy PRIVATE "-framework OpenGL")
+    else()
+        target_link_libraries(scene_hierarchy PRIVATE GL m)
+    endif()
+    add_test(NAME scene_hierarchy COMMAND scene_hierarchy)
+endif()
