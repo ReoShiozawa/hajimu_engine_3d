@@ -1,7 +1,7 @@
 {
   "schema_version": 2,
   "name": "engine_3d",
-  "version": "2.0.1",
+  "version": "2.0.2",
   "author": "Reo Shiozawa",
   "description": "はじむ用 Unity レベル 3D エンジン — PCF シャドウ・法線マップ・スポット光・フォグ・スカイボックス・パーティクル・シーングラフ・キーフレームアニメ・レイキャスト・ブルーム",
   "license": "MIT",

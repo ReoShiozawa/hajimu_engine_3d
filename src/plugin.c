@@ -152,11 +152,17 @@ static Value p_skybox_unload(int argc, Value* argv){(void)argc;(void)argv;if(g_c
  * メッシュ
  * ══════════════════════════════════════════════*/
 static Value p_mesh_cube    (int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_cube(g_ctx,argc>=1?(float)NUM(&argv[0]):1,argc>=2?(float)NUM(&argv[1]):1,argc>=3?(float)NUM(&argv[2]):1));}
-static Value p_mesh_sphere  (int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_sphere(g_ctx,argc>=1?(float)NUM(&argv[0]):0.5f,argc>=2?(int)NUM(&argv[1]):16,argc>=3?(int)NUM(&argv[2]):8));}
+/* Reject non-finite/out-of-range divisions before narrowing to an integer.
+ * 513 is a rejection sentinel used by the native mesh factories. */
+static int mesh_segments(Value* val) {
+    double n=NUM(val);
+    return n>=0 && n<=512 ? (int)n : 513;
+}
+static Value p_mesh_sphere  (int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_sphere(g_ctx,argc>=1?(float)NUM(&argv[0]):0.5f,argc>=2?mesh_segments(&argv[1]):16,argc>=3?mesh_segments(&argv[2]):8));}
 static Value p_mesh_plane   (int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_plane(g_ctx,argc>=1?(float)NUM(&argv[0]):1,argc>=2?(float)NUM(&argv[1]):1));}
-static Value p_mesh_cylinder(int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_cylinder(g_ctx,argc>=1?(float)NUM(&argv[0]):0.5f,argc>=2?(float)NUM(&argv[1]):1,argc>=3?(int)NUM(&argv[2]):16));}
-static Value p_mesh_capsule (int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_capsule(g_ctx,argc>=1?(float)NUM(&argv[0]):0.5f,argc>=2?(float)NUM(&argv[1]):1,argc>=3?(int)NUM(&argv[2]):16));}
-static Value p_mesh_torus   (int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_torus(g_ctx,argc>=1?(float)NUM(&argv[0]):1,argc>=2?(float)NUM(&argv[1]):0.3f,argc>=3?(int)NUM(&argv[2]):32,argc>=4?(int)NUM(&argv[3]):16));}
+static Value p_mesh_cylinder(int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_cylinder(g_ctx,argc>=1?(float)NUM(&argv[0]):0.5f,argc>=2?(float)NUM(&argv[1]):1,argc>=3?mesh_segments(&argv[2]):16));}
+static Value p_mesh_capsule (int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_capsule(g_ctx,argc>=1?(float)NUM(&argv[0]):0.5f,argc>=2?(float)NUM(&argv[1]):1,argc>=3?mesh_segments(&argv[2]):16));}
+static Value p_mesh_torus   (int argc, Value* argv){if(!g_ctx)return vN(0);return vN(eng3d_mesh_torus(g_ctx,argc>=1?(float)NUM(&argv[0]):1,argc>=2?(float)NUM(&argv[1]):0.3f,argc>=3?mesh_segments(&argv[2]):32,argc>=4?mesh_segments(&argv[3]):16));}
 static Value p_mesh_load_obj(int argc, Value* argv){if(!g_ctx||argc<1)return vN(0);return vN(eng3d_mesh_load_obj(g_ctx,STR(&argv[0])));}
 static Value p_mesh_destroy (int argc, Value* argv){if(!g_ctx||argc<1)return vNULL();eng3d_mesh_destroy(g_ctx,(ENG_3D_MeshID)(int)NUM(&argv[0]));return vNULL();}
 static Value p_mesh_vertex_count(int argc, Value* argv){if(!g_ctx||argc<1)return vN(0);return vN(eng3d_mesh_vertex_count(g_ctx,(ENG_3D_MeshID)(int)NUM(&argv[0])));}
@@ -467,7 +473,7 @@ HAJIMU_PLUGIN_ABI_EXPORT()
 HAJIMU_PLUGIN_EXPORT HajimuPluginInfo* hajimu_plugin_init(void){
     static HajimuPluginInfo info = {
         .name         = "jp_engine_3d",
-        .version      = "2.0.1",
+        .version      = "2.0.2",
         .author       = "jp-engine_3d contributors",
         .description  = "Unity レベル 3D エンジン - シャドウ/法線マップ/パーティクル/アニメ/レイキャスト",
         .functions    = functions,

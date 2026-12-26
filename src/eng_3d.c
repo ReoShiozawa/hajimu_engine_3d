@@ -743,11 +743,13 @@ ENG_3D_MeshID eng3d_mesh_cube(ENG_3D* ctx, float w, float h, float d){
 }
 
 ENG_3D_MeshID eng3d_mesh_sphere(ENG_3D* ctx, float r, int slices, int stacks){
+    if (!ctx || slices>512 || stacks>512) return 0;
     if(slices<3) slices=16; if(stacks<2) stacks=8;
     int vcnt=(slices+1)*(stacks+1);
     int icnt=slices*stacks*6;
     Vertex3D* verts=(Vertex3D*)malloc((size_t)vcnt*sizeof(Vertex3D));
     uint32_t* idx=(uint32_t*)malloc((size_t)icnt*sizeof(uint32_t));
+    if (!verts || !idx) { free(verts); free(idx); return 0; }
     int vi=0;
     for(int j=0;j<=stacks;j++){
         float phi=(float)j/(float)stacks*(float)M_PI;
@@ -796,11 +798,13 @@ ENG_3D_MeshID eng3d_mesh_plane(ENG_3D* ctx, float w, float d){
 }
 
 ENG_3D_MeshID eng3d_mesh_cylinder(ENG_3D* ctx, float r, float h, int segs){
+    if (!ctx || segs>512) return 0;
     if(segs<3) segs=16;
     int vcnt=(segs+1)*4+2; /* side top+bot caps */
     int icnt=segs*6 + segs*3*2;
     Vertex3D* verts=(Vertex3D*)calloc((size_t)vcnt,sizeof(Vertex3D));
     uint32_t* idx=(uint32_t*)malloc((size_t)icnt*sizeof(uint32_t));
+    if (!verts || !idx) { free(verts); free(idx); return 0; }
     float hh=h*0.5f; int vi=0,ii=0;
     /* side */
     for(int i=0;i<=segs;i++){
@@ -852,12 +856,14 @@ ENG_3D_MeshID eng3d_mesh_cylinder(ENG_3D* ctx, float r, float h, int segs){
 
 ENG_3D_MeshID eng3d_mesh_capsule(ENG_3D* ctx, float r, float h, int segs){
     /* カプセル = 2 球端 + 円柱中間 で UV スフィア風に生成 */
+    if (!ctx || segs>512) return 0;
     if(segs<4) segs=16;
     int hemi=segs/2;
     int vcnt=(segs+1)*(hemi*2+1+1);
     int icnt= segs*(hemi*2)*6;
     Vertex3D* verts=(Vertex3D*)calloc((size_t)vcnt,sizeof(Vertex3D));
     uint32_t* idx  =(uint32_t*)malloc((size_t)icnt*sizeof(uint32_t));
+    if (!verts || !idx) { free(verts); free(idx); return 0; }
     float hh=h*0.5f; int vi=0,ii=0,tot_stacks=hemi*2;
     for(int j=0;j<=tot_stacks;j++){
         float phi;
@@ -896,11 +902,13 @@ ENG_3D_MeshID eng3d_mesh_capsule(ENG_3D* ctx, float r, float h, int segs){
 }
 
 ENG_3D_MeshID eng3d_mesh_torus(ENG_3D* ctx, float R, float r, int segsR, int segsr){
+    if (!ctx || segsR>512 || segsr>512) return 0;
     if(segsR<4) segsR=32; if(segsr<4) segsr=16;
     int vcnt=(segsR+1)*(segsr+1);
     int icnt=segsR*segsr*6;
     Vertex3D* verts=(Vertex3D*)calloc((size_t)vcnt,sizeof(Vertex3D));
     uint32_t* idx  =(uint32_t*)malloc((size_t)icnt*sizeof(uint32_t));
+    if (!verts || !idx) { free(verts); free(idx); return 0; }
     int vi=0,ii=0;
     for(int i=0;i<=segsR;i++){
         float u=(float)i/(float)segsR*2.f*(float)M_PI;
@@ -935,57 +943,7 @@ ENG_3D_MeshID eng3d_mesh_torus(ENG_3D* ctx, float R, float r, int segsR, int seg
 /* ══════════════════════════════════════════════════════
  * OBJ ローダー (簡易)
  * ══════════════════════════════════════════════════════*/
-#define OBJ_MAX 131072
-ENG_3D_MeshID eng3d_mesh_load_obj(ENG_3D* ctx, const char* path){
-    FILE* fp=fopen(path,"r"); if(!fp){ fprintf(stderr,"[3D] OBJ: %s\n",path); return 0; }
-    float* pos=(float*)malloc(OBJ_MAX*3*sizeof(float));
-    float* nor=(float*)malloc(OBJ_MAX*3*sizeof(float));
-    float* uv =(float*)malloc(OBJ_MAX*2*sizeof(float));
-    Vertex3D* verts=(Vertex3D*)malloc(OBJ_MAX*3*sizeof(Vertex3D));
-    uint32_t* idx  =(uint32_t*)malloc(OBJ_MAX*3*sizeof(uint32_t));
-    int np=0,nn=0,nu=0,vi=0,ii=0;
-    char line[512];
-    while(fgets(line,sizeof(line),fp)){
-        if(line[0]=='v'&&line[1]==' '){ sscanf(line+2,"%f%f%f",&pos[np*3],&pos[np*3+1],&pos[np*3+2]); np++; }
-        else if(line[0]=='v'&&line[1]=='n'){ sscanf(line+3,"%f%f%f",&nor[nn*3],&nor[nn*3+1],&nor[nn*3+2]); nn++; }
-        else if(line[0]=='v'&&line[1]=='t'){ sscanf(line+3,"%f%f",&uv[nu*2],&uv[nu*2+1]); nu++; }
-        else if(line[0]=='f'&&line[1]==' '){
-            int pi[4]={0},ti[4]={0},ni[4]={0},fc=0;
-            char* p=line+2;
-            while(*p&&fc<4){
-                int a=0,b=0,c=0;
-                if(sscanf(p,"%d/%d/%d",&a,&b,&c)==3){ pi[fc]=a-1; ti[fc]=b-1; ni[fc]=c-1; }
-                else if(sscanf(p,"%d//%d",&a,&c)==2){ pi[fc]=a-1; ni[fc]=c-1; }
-                else if(sscanf(p,"%d",&a)==1){ pi[fc]=a-1; }
-                fc++;
-                while(*p&&*p!=' '&&*p!='\n') p++;
-                while(*p==' ') p++;
-            }
-            int faces=fc-2;
-            for(int f=0;f<faces;f++){
-                int tris[3]={0,f+1,f+2};
-                for(int k=0;k<3;k++){
-                    int ti2=tris[k];
-                    Vertex3D v; memset(&v,0,sizeof(v));
-                    int pi2=pi[ti2];
-                    v.p[0]=pos[pi2*3]; v.p[1]=pos[pi2*3+1]; v.p[2]=pos[pi2*3+2];
-                    if(nn>0){ int ni2=ni[ti2]; v.n[0]=nor[ni2*3]; v.n[1]=nor[ni2*3+1]; v.n[2]=nor[ni2*3+2]; }
-                    if(nu>0){ int ui=ti[ti2]; v.uv[0]=uv[ui*2]; v.uv[1]=uv[ui*2+1]; }
-                    verts[vi]=v; idx[ii++]=(uint32_t)vi; vi++;
-                }
-            }
-        }
-    }
-    fclose(fp);
-    compute_tangents(verts,(uint32_t)vi,idx,(uint32_t)ii);
-    int slot=alloc_mesh_slot(ctx);
-    if(slot<0){ free(pos);free(nor);free(uv);free(verts);free(idx); return 0; }
-    Mesh3D* m=&ctx->meshes[slot]; mesh_default(m);
-    compute_bounds(m,verts,(uint32_t)vi);
-    upload_mesh(m,verts,(uint32_t)vi,idx,(uint32_t)ii);
-    free(pos);free(nor);free(uv);free(verts);free(idx);
-    return slot+1;
-}
+#include "obj_reader_internal.h"
 
 void eng3d_mesh_destroy(ENG_3D* ctx, ENG_3D_MeshID id){
     if(id<1||id>ENG_3D_MAX_MESHES||!ctx->meshes[id-1].used) return;
