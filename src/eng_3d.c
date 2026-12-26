@@ -501,26 +501,26 @@ static const char* VERT_QUAD =
 "out vec2 vUV;\n"
 "void main(){ vUV=aUV; gl_Position=vec4(aPos,0.0,1.0); }\n";
 
+/* Apply the same separable kernel on both axes. Pass one extracts highlights
+ * before blurring; pass two adds the vertical result to the untouched scene.
+ * No third full-resolution texture or read/write feedback is needed. */
+#define BLOOM_WEIGHTS_GLSL "const float w[5]=float[](0.227027,0.194595,0.121622,0.054054,0.016216);\n"
 static const char* FRAG_BLUR =
 "#version 330 core\n"
 "in vec2 vUV;\n"
 "out vec4 FragColor;\n"
 "uniform sampler2D uImage;\n"
-"uniform bool uHorizontal;\n"
-"const float w[5]=float[](0.227027,0.194595,0.121622,0.054054,0.016216);\n"
+"uniform float uThreshold;\n"
+BLOOM_WEIGHTS_GLSL
+"vec3 bright(vec2 uv){\n"
+"  vec3 c=texture(uImage,uv).rgb;\n"
+"  return dot(c,vec3(0.2126,0.7152,0.0722))>uThreshold ? c : vec3(0.0);\n"
+"}\n"
 "void main(){\n"
-"  vec2 texel=1.0/textureSize(uImage,0);\n"
-"  vec3 result=texture(uImage,vUV).rgb*w[0];\n"
-"  if(uHorizontal){\n"
-"    for(int i=1;i<5;i++)\n"
-"      result+=(texture(uImage,vUV+vec2(texel.x*i,0)).rgb\n"
-"              +texture(uImage,vUV-vec2(texel.x*i,0)).rgb)*w[i];\n"
-"  } else {\n"
-"    for(int i=1;i<5;i++)\n"
-"      result+=(texture(uImage,vUV+vec2(0,texel.y*i)).rgb\n"
-"              +texture(uImage,vUV-vec2(0,texel.y*i)).rgb)*w[i];\n"
-"  }\n"
-"  FragColor=vec4(result,1.0);\n"
+"  vec2 stepX=vec2(1.0/float(textureSize(uImage,0).x),0.0);\n"
+"  vec3 glow=bright(vUV)*w[0];\n"
+"  for(int i=1;i<5;i++) glow+=(bright(vUV+stepX*i)+bright(vUV-stepX*i))*w[i];\n"
+"  FragColor=vec4(glow,1.0);\n"
 "}\n";
 
 static const char* FRAG_COMBINE =
@@ -529,16 +529,18 @@ static const char* FRAG_COMBINE =
 "out vec4 FragColor;\n"
 "uniform sampler2D uScene;\n"
 "uniform sampler2D uBloom;\n"
-"uniform float uThreshold;\n"
 "uniform float uIntensity;\n"
+BLOOM_WEIGHTS_GLSL
 "void main(){\n"
 "  vec3 scene=texture(uScene,vUV).rgb;\n"
-"  vec3 bloom=texture(uBloom,vUV).rgb;\n"
-"  /* tone mapping (Reinhard) */\n"
-"  vec3 hdr=scene+bloom*uIntensity;\n"
+"  vec2 stepY=vec2(0.0,1.0/float(textureSize(uBloom,0).y));\n"
+"  vec3 glow=texture(uBloom,vUV).rgb*w[0];\n"
+"  for(int i=1;i<5;i++) glow+=(texture(uBloom,vUV+stepY*i).rgb+texture(uBloom,vUV-stepY*i).rgb)*w[i];\n"
+"  vec3 hdr=scene+glow*uIntensity;\n"
 "  vec3 mapped=hdr/(hdr+vec3(1.0));\n"
 "  FragColor=vec4(pow(mapped,vec3(1.0/2.2)),1.0);\n"
 "}\n";
+#undef BLOOM_WEIGHTS_GLSL
 
 /* ── パーティクルシェーダー ─*/
 static const char* VERT_PARTICLE =
@@ -1003,6 +1005,16 @@ ENG_3D_AABB  eng3d_mesh_bounds     (ENG_3D* ctx,ENG_3D_MeshID id){
 /* ══════════════════════════════════════════════════════
  * テクスチャ
  * ══════════════════════════════════════════════════════*/
+/* stb_image returns tightly packed rows, not GL's default 4-byte-padded rows.
+ * Guest code owns GL pixel-store state, so only change it during this upload. */
+static void upload_stbi_pixels(GLenum target,GLenum format,int w,int h,const unsigned char *pixels){
+    GLint alignment;
+    glGetIntegerv(GL_UNPACK_ALIGNMENT,&alignment);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,1);
+    glTexImage2D(target,0,(GLint)format,w,h,0,format,GL_UNSIGNED_BYTE,pixels);
+    glPixelStorei(GL_UNPACK_ALIGNMENT,alignment);
+}
+
 ENG_3D_TexID eng3d_tex_load(ENG_3D* ctx, const char* path){
     for(int i=0;i<ENG_3D_MAX_TEXTURES;i++) if(!ctx->tex_used[i]){
         stbi_set_flip_vertically_on_load(1);
@@ -1011,7 +1023,7 @@ ENG_3D_TexID eng3d_tex_load(ENG_3D* ctx, const char* path){
         GLenum fmt=(ch==4)?GL_RGBA:(ch==3)?GL_RGB:GL_RED;
         glGenTextures(1,&ctx->textures[i]);
         glBindTexture(GL_TEXTURE_2D,ctx->textures[i]);
-        glTexImage2D(GL_TEXTURE_2D,0,(GLint)fmt,w,h,0,fmt,GL_UNSIGNED_BYTE,data);
+        upload_stbi_pixels(GL_TEXTURE_2D,fmt,w,h,data);
         glGenerateMipmap(GL_TEXTURE_2D);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_REPEAT);
@@ -1072,6 +1084,8 @@ static void setup_bloom_fbo(ENG_3D* ctx) {
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGB16F,ctx->w,ctx->h,0,GL_RGB,GL_FLOAT,NULL);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,ctx->bloom_color_tex,0);
     glGenRenderbuffers(1,&ctx->bloom_depth_rbo);
     glBindRenderbuffer(GL_RENDERBUFFER,ctx->bloom_depth_rbo);
@@ -1085,6 +1099,8 @@ static void setup_bloom_fbo(ENG_3D* ctx) {
     glTexImage2D(GL_TEXTURE_2D,0,GL_RGB16F,ctx->w,ctx->h,0,GL_RGB,GL_FLOAT,NULL);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MIN_FILTER,GL_LINEAR);
     glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_MAG_FILTER,GL_LINEAR);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_S,GL_CLAMP_TO_EDGE);
+    glTexParameteri(GL_TEXTURE_2D,GL_TEXTURE_WRAP_T,GL_CLAMP_TO_EDGE);
     glFramebufferTexture2D(GL_FRAMEBUFFER,GL_COLOR_ATTACHMENT0,GL_TEXTURE_2D,ctx->bloom_color_tex2,0);
     glBindFramebuffer(GL_FRAMEBUFFER,0);
 }
@@ -1328,7 +1344,7 @@ bool eng3d_skybox_load(ENG_3D* ctx,
     for(int i=0;i<6;i++){
         int w,h,ch; unsigned char* data=stbi_load(faces[i],&w,&h,&ch,3);
         if(!data){fprintf(stderr,"[3D] skybox: %s\n",faces[i]);return false;}
-        glTexImage2D(GL_TEXTURE_CUBE_MAP_POSITIVE_X+i,0,GL_RGB,w,h,0,GL_RGB,GL_UNSIGNED_BYTE,data);
+        upload_stbi_pixels(GL_TEXTURE_CUBE_MAP_POSITIVE_X+i,GL_RGB,w,h,data);
         stbi_image_free(data);
     }
     stbi_set_flip_vertically_on_load(1);
@@ -1521,21 +1537,18 @@ void eng3d_draw(ENG_3D* ctx,ENG_3D_MeshID mesh_id,
 
 void eng3d_end(ENG_3D* ctx){
     if(ctx->bloom_on){
-        /* 水平ブラー */
+        /* Fullscreen passes do not read or write the scene depth buffer. */
+        GLboolean depth_was_on=glIsEnabled(GL_DEPTH_TEST);
+        glDisable(GL_DEPTH_TEST);
+        /* Extract and horizontally blur bright scene pixels into scratch. */
         glBindFramebuffer(GL_FRAMEBUFFER,ctx->bloom_fbo2);
         glClear(GL_COLOR_BUFFER_BIT);
         glUseProgram(ctx->shader_blur);
         glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,ctx->bloom_color_tex);
         U1I(ctx->shader_blur,"uImage",0);
-        glUniform1i(UL(ctx->shader_blur,"uHorizontal"),1);
+        U1F(ctx->shader_blur,"uThreshold",ctx->bloom_threshold);
         glBindVertexArray(ctx->quad_vao); glDrawArrays(GL_TRIANGLES,0,6); glBindVertexArray(0);
-        /* 垂直ブラー */
-        glBindFramebuffer(GL_FRAMEBUFFER,ctx->bloom_fbo);
-        glClear(GL_COLOR_BUFFER_BIT);
-        glBindTexture(GL_TEXTURE_2D,ctx->bloom_color_tex2);
-        glUniform1i(UL(ctx->shader_blur,"uHorizontal"),0);
-        glBindVertexArray(ctx->quad_vao); glDrawArrays(GL_TRIANGLES,0,6); glBindVertexArray(0);
-        /* 合成 */
+        /* Vertical blur and Reinhard composition, directly to the backbuffer. */
         glBindFramebuffer(GL_FRAMEBUFFER,0);
         glViewport(0,0,ctx->w,ctx->h);
         glClear(GL_COLOR_BUFFER_BIT|GL_DEPTH_BUFFER_BIT);
@@ -1544,9 +1557,9 @@ void eng3d_end(ENG_3D* ctx){
         glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D,ctx->bloom_color_tex2);
         U1I(ctx->shader_combine,"uScene",0);
         U1I(ctx->shader_combine,"uBloom",1);
-        U1F(ctx->shader_combine,"uThreshold",ctx->bloom_threshold);
         U1F(ctx->shader_combine,"uIntensity",ctx->bloom_intensity);
         glBindVertexArray(ctx->quad_vao); glDrawArrays(GL_TRIANGLES,0,6); glBindVertexArray(0);
+        if(depth_was_on) glEnable(GL_DEPTH_TEST);
     }
     SDL_GL_SwapWindow(ctx->window);
 }

@@ -353,7 +353,7 @@ make install  # → ~/.hajimu/plugins/engine_3d/
 | `3Dフォグ有効(mode, density, near, far, r,g,b)` | int, 6×float | フォグ設定 (mode: 0=linear, 1=exp, 2=exp2, -1=off) |
 | `3Dブルーム有効(有効)` | 真/偽 | ブルーム on/off |
 | `3Dブルーム閾値(threshold)` | float | ブルーム輝度閾値 (既定 1.0) |
-| `3Dブルーム強度(intensity)` | float | ブルーム混合強度 (既定 1.0) |
+| `3Dブルーム強度(intensity)` | float | ブルーム混合強度 (既定 0.5) |
 
 ### スカイボックス
 
