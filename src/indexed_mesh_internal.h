@@ -99,7 +99,7 @@ fail:
 bool eng3d_mesh_update_vertices(ENG_3D* ctx, ENG_3D_MeshID id, uint32_t first,
                                 const ENG_3D_DisplayVertex* verts, uint32_t n) {
     Mesh3D* m=find_mesh(ctx,id);
-    if (!m || !m->display_vertices || first>(uint32_t)m->vertex_count ||
+    if (!eng3d_context_active(ctx) || !m || !m->display_vertices || first>(uint32_t)m->vertex_count ||
         n>(uint32_t)m->vertex_count-first || !display_vertices_valid(verts,n) ||
         glGetError()!=GL_NO_ERROR) return false;
     const size_t size=(size_t)n*sizeof(*verts);
@@ -125,7 +125,7 @@ bool eng3d_mesh_update_vertices(ENG_3D* ctx, ENG_3D_MeshID id, uint32_t first,
 bool eng3d_mesh_update_triangles(ENG_3D* ctx, ENG_3D_MeshID id, uint32_t first,
                                  const uint32_t* idx, uint32_t n) {
     Mesh3D* m=find_mesh(ctx,id);
-    if (!m || !m->display_vertices || first>=(uint32_t)m->index_count/3 ||
+    if (!eng3d_context_active(ctx) || !m || !m->display_vertices || first>=(uint32_t)m->index_count/3 ||
         n>(uint32_t)m->index_count-first*3 || !display_indices_valid(idx,n,(uint32_t)m->vertex_count) ||
         glGetError()!=GL_NO_ERROR) return false;
     size_t offset=first*3, width=m->transfer.index_bytes, bytes=n*width;

@@ -55,6 +55,9 @@ typedef struct {
  * ライフサイクル
  * ══════════════════════════════════════════════════════*/
 ENG_3D* eng3d_create(const char* title, int w, int h);
+ENG_3D* eng3d_create_hidden(int w,int h);
+bool eng3d_make_current(ENG_3D*);
+void eng3d_set_visible(ENG_3D*,bool visible);
 void    eng3d_destroy(ENG_3D* ctx);
 bool    eng3d_update(ENG_3D* ctx);
 float   eng3d_delta(ENG_3D* ctx);

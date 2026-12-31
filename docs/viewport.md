@@ -50,3 +50,9 @@ UV接線の初回設定は全頂点を指定します。以降、位置/法線/�
 
 ## 検証
 SDL2/OpenGLが動く環境で `cmake -S . -B build -DENGINE_GL_TESTS=ON -DHAJIMU_INCLUDE_DIR=/path/to/hajimu/include`、ビルド後に `ctest --test-dir build --output-on-failure`、`hajimu tests/viewport_api.jp`、`hajimu examples/viewport_assembly.jp` を実行できます。PNG作例は出力先が既に存在すると上書きしません。
+
+## 別のGUIと同時に使う
+
+同じスレッドで別のGUI GLコンテキストと交互に描く場合、オフスクリーン作成(幅,高さ) は非表示の専用SDLウィンドウとGLコンテキストを用意します（成功は真）。コンテキスト有効化() でそのコンテキストを明示的にカレントにし、メッシュ作成/更新・ビューポート描画・読出しを行います。ウィンドウ表示設定(真/偽) で表示も切り替えられます。非表示のビューポート用途ではグローバルSDLイベントを奪わないよう、通常の更新ループは呼ばずGUIで操作イベントを処理します。
+
+取得したRGBA i32ベクトルをGUI側のカレントコンテキストへ戻してテクスチャへ更新できます。SDLのcurrent情報が残ったままCocoa/CGLで別のnativeコンテキストを有効にした場合も、macOSでは実CGLコンテキストを照合して強制再bindし、誤った描画先を拒否します。破壊時には自分のGL資源だけ解放し、呼出時の別コンテキストを復元、所有SDL subsystem参照だけを返します。別コンテキスト間でテクスチャ名を直接使い回す機能ではありません。

@@ -34,8 +34,10 @@ static Value p_create(int argc, Value* argv){
     const char* title = argc>=1?STR(&argv[0]):"3D";
     int w = argc>=2?(int)NUM(&argv[1]):800;
     int h = argc>=3?(int)NUM(&argv[2]):600;
-    g_ctx = eng3d_create(title,w,h);
-    return vB(g_ctx!=NULL);
+    ENG_3D* next=eng3d_create(title,w,h);
+    if(!next)return vB(false);
+    if(g_ctx)eng3d_destroy(g_ctx);
+    g_ctx=next; return vB(true);
 }
 static Value p_destroy(int argc, Value* argv){ (void)argc;(void)argv; if(g_ctx){eng3d_destroy(g_ctx);g_ctx=NULL;} return vNULL(); }
 static Value p_update (int argc, Value* argv){ (void)argc;(void)argv; return g_ctx?vB(eng3d_update(g_ctx)):vB(false); }
@@ -360,7 +362,17 @@ static Value p_key_code(int argc, Value* argv){
 #include "viewport_bindings_internal.h"
 #include "system_mesh_bindings_internal.h"
 
+static Value p_hidden_create(int argc,Value* args) {
+    uint32_t w,h;if(argc!=2||!exact_uint(args,4096,&w)||!exact_uint(args+1,4096,&h)||!w||!h)return vB(false);
+    ENG_3D* next=eng3d_create_hidden((int)w,(int)h);
+    if(!next)return vB(false);if(g_ctx)eng3d_destroy(g_ctx);g_ctx=next;return vB(true);
+}
+static Value p_make_current(int argc,Value* a){(void)argc;(void)a;return vB(eng3d_make_current(g_ctx));}
+static Value p_window_visible(int argc,Value* a){if(argc==1&&a->type==VALUE_BOOL)eng3d_set_visible(g_ctx,a->boolean);return vNULL();}
 static HajimuPluginFunc functions[] = {
+    {"オフスクリーン作成",p_hidden_create,2,2},
+    {"コンテキスト有効化",p_make_current,0,0},
+    {"ウィンドウ表示設定",p_window_visible,1,1},
     {"バッファメッシュ作成",p_mesh_buffers,3,3},
     {"バッファ頂点範囲更新",p_mesh_buffer_vertices,4,4},
     {"バッファ三角形範囲更新",p_mesh_buffer_triangles,4,4},

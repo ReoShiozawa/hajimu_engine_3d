@@ -18,6 +18,7 @@
 #    define GL_SILENCE_DEPRECATION
 #  endif
 #  include <OpenGL/gl3.h>
+#  include <OpenGL/OpenGL.h>
 #elif defined(__linux__)
 #  define GL_GLEXT_PROTOTYPES 1
 #  include <GL/gl.h>
@@ -253,6 +254,9 @@ typedef struct {
 struct ENG_3D {
     SDL_Window*   window;
     SDL_GLContext gl_ctx;
+#ifdef __APPLE__
+    CGLContextObj native_context;
+#endif
     int           w, h;
 
     /* カメラ */
@@ -328,6 +332,14 @@ struct ENG_3D {
     uint64_t fps_tick;
     bool     quit;
 };
+
+static bool eng3d_context_active(ENG_3D* ctx) {
+    if(!ctx||SDL_GL_GetCurrentContext()!=ctx->gl_ctx)return false;
+#ifdef __APPLE__
+    if(CGLGetCurrentContext()!=ctx->native_context)return false;
+#endif
+    return true;
+}
 
 /* ══════════════════════════════════════════════════════
  * シェーダーソース
@@ -714,6 +726,7 @@ static Mesh3D* find_mesh(ENG_3D* ctx, int id) {
     return ctx->meshes[slot].used && mesh_id_for(ctx, slot) == id ? &ctx->meshes[slot] : NULL;
 }
 static int alloc_mesh_slot(ENG_3D* ctx){
+    if(!eng3d_context_active(ctx))return -1;
     for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(!ctx->meshes[i].used && ctx->mesh_generations[i] <= (uint32_t)(INT_MAX-1-i)/ENG_3D_MAX_MESHES) return i;
     return -1;
 }
@@ -993,6 +1006,7 @@ ENG_3D_MeshID eng3d_mesh_torus(ENG_3D* ctx, float R, float r, int segsR, int seg
 #include "indexed_mesh_internal.h"
 
 void eng3d_mesh_destroy(ENG_3D* ctx, ENG_3D_MeshID id){
+    if(!eng3d_context_active(ctx))return;
     Mesh3D* m=find_mesh(ctx,id);
     if (!m) return;
     if (m->display_vertices) {
@@ -1034,6 +1048,7 @@ static void upload_stbi_pixels(GLenum target,GLenum format,int w,int h,const uns
 }
 
 ENG_3D_TexID eng3d_tex_load(ENG_3D* ctx, const char* path){
+    if(!eng3d_context_active(ctx))return 0;
     for(int i=0;i<ENG_3D_MAX_TEXTURES;i++) if(!ctx->tex_used[i]){
         stbi_set_flip_vertically_on_load(1);
         int w,h,ch; unsigned char* data=stbi_load(path,&w,&h,&ch,0);
@@ -1055,6 +1070,7 @@ ENG_3D_TexID eng3d_tex_load(ENG_3D* ctx, const char* path){
 }
 
 void eng3d_tex_destroy(ENG_3D* ctx, ENG_3D_TexID id){
+    if(!eng3d_context_active(ctx))return;
     if(id<1||id>ENG_3D_MAX_TEXTURES||!ctx->tex_used[id-1]) return;
     /* 貼り付け先は画素を所有しない。破棄後、再利用されたテクスチャを誤表示させない。 */
     for (int i=0;i<ENG_3D_MAX_MESHES;++i) {
@@ -1191,22 +1207,28 @@ static void emitter_init_vbo(Emitter3D* e) {
 /* ══════════════════════════════════════════════════════
  * ライフサイクル
  * ══════════════════════════════════════════════════════*/
-ENG_3D* eng3d_create(const char* title,int w,int h){
-    if(SDL_WasInit(SDL_INIT_VIDEO)==0) SDL_Init(SDL_INIT_VIDEO|SDL_INIT_EVENTS);
+static ENG_3D* eng3d_create_impl(const char* title,int w,int h,bool hidden){
+    if(w<=0||h<=0||w>16384||h>16384)return NULL;
+    /* 他SDL利用者とsubsystem refcountを共有し、SDL_Quitで一括停止しない。 */
+    if(SDL_InitSubSystem(SDL_INIT_VIDEO|SDL_INIT_EVENTS)!=0)return NULL;
+    SDL_Window* previous_window=SDL_GL_GetCurrentWindow();
+    SDL_GLContext previous=SDL_GL_GetCurrentContext();
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK,SDL_GL_CONTEXT_PROFILE_CORE);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION,3);
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION,3);
     SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE,24);
     SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER,1);
     SDL_Window* win=SDL_CreateWindow(title,SDL_WINDOWPOS_CENTERED,SDL_WINDOWPOS_CENTERED,
-        w,h,SDL_WINDOW_OPENGL|SDL_WINDOW_RESIZABLE);
-    if(!win){fprintf(stderr,"[3D] SDL_CreateWindow: %s\n",SDL_GetError());return NULL;}
+        w,h,SDL_WINDOW_OPENGL|SDL_WINDOW_RESIZABLE|(hidden?SDL_WINDOW_HIDDEN:0));
+    if(!win){fprintf(stderr,"[3D] SDL_CreateWindow: %s\n",SDL_GetError());SDL_QuitSubSystem(SDL_INIT_VIDEO|SDL_INIT_EVENTS);return NULL;}
     SDL_GLContext gl=SDL_GL_CreateContext(win);
-    if(!gl){fprintf(stderr,"[3D] GL: %s\n",SDL_GetError());SDL_DestroyWindow(win);return NULL;}
+    if(!gl){fprintf(stderr,"[3D] GL: %s\n",SDL_GetError());SDL_DestroyWindow(win);if(previous)SDL_GL_MakeCurrent(previous_window,previous);SDL_QuitSubSystem(SDL_INIT_VIDEO|SDL_INIT_EVENTS);return NULL;}
 #ifdef _WIN32
     if (!win_gl_load()) {
         SDL_GL_DeleteContext(gl);
         SDL_DestroyWindow(win);
+        if(previous)SDL_GL_MakeCurrent(previous_window,previous);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO|SDL_INIT_EVENTS);
         return NULL;
     }
 #endif
@@ -1215,9 +1237,14 @@ ENG_3D* eng3d_create(const char* title,int w,int h){
     if (!ctx) {
         SDL_GL_DeleteContext(gl);
         SDL_DestroyWindow(win);
+        if(previous)SDL_GL_MakeCurrent(previous_window,previous);
+        SDL_QuitSubSystem(SDL_INIT_VIDEO|SDL_INIT_EVENTS);
         return NULL;
     }
     ctx->window=win; ctx->gl_ctx=gl; ctx->w=w; ctx->h=h;
+#ifdef __APPLE__
+    ctx->native_context=CGLGetCurrentContext();
+#endif
     ctx->cam_pos[0]=0; ctx->cam_pos[1]=3; ctx->cam_pos[2]=5;
     ctx->fov=60.f; ctx->near_z=0.1f; ctx->far_z=500.f;
     ctx->ambient[0]=ctx->ambient[1]=ctx->ambient[2]=0.2f;
@@ -1250,28 +1277,72 @@ ENG_3D* eng3d_create(const char* title,int w,int h){
     return ctx;
 }
 
+ENG_3D* eng3d_create(const char* title,int w,int h) {return eng3d_create_impl(title,w,h,false);}
+ENG_3D* eng3d_create_hidden(int w,int h) {return eng3d_create_impl("3D offscreen",w,h,true);}
+bool eng3d_make_current(ENG_3D* ctx) {
+    if(!ctx)return false;
+    /* SDLのTLSが自分を指していても、Cocoa等がnative currentを横取りし得る。 */
+    if(SDL_GL_GetCurrentContext()==ctx->gl_ctx) {
+#ifdef __APPLE__
+        if(CGLGetCurrentContext()==ctx->native_context)return true;
+#endif
+        if(SDL_GL_MakeCurrent(ctx->window,NULL)!=0)return false;
+    }
+    if(SDL_GL_MakeCurrent(ctx->window,ctx->gl_ctx)!=0)return false;
+#ifdef __APPLE__
+    return CGLGetCurrentContext()==ctx->native_context;
+#else
+    return true;
+#endif
+}
+void eng3d_set_visible(ENG_3D* ctx,bool visible) {
+    if(ctx){if(visible)SDL_ShowWindow(ctx->window);else SDL_HideWindow(ctx->window);}
+}
+
 void eng3d_destroy(ENG_3D* ctx){
-    if (ctx) eng3d_view_release(ctx);
     if(!ctx) return;
-    for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(ctx->meshes[i].used) eng3d_mesh_destroy(ctx,mesh_id_for(ctx,i));
-    for(int i=0;i<ENG_3D_MAX_TEXTURES;i++) if(ctx->tex_used[i]) eng3d_tex_destroy(ctx,i+1);
-    for(int i=0;i<ENG_3D_MAX_EMITTERS;i++) if(ctx->emitters[i].used) eng3d_emitter_destroy(ctx,i+1);
-    glDeleteProgram(ctx->shader_main); glDeleteProgram(ctx->shader_shadow);
-    glDeleteProgram(ctx->shader_skybox); glDeleteProgram(ctx->shader_blur);
-    glDeleteProgram(ctx->shader_combine); glDeleteProgram(ctx->shader_particle);
-    glDeleteFramebuffers(1,&ctx->bloom_fbo); glDeleteFramebuffers(1,&ctx->bloom_fbo2);
-    glDeleteFramebuffers(1,&ctx->shadow_fbo);
-    glDeleteTextures(1,&ctx->bloom_color_tex); glDeleteTextures(1,&ctx->bloom_color_tex2);
-    glDeleteTextures(1,&ctx->shadow_depth_tex);
-    glDeleteRenderbuffers(1,&ctx->bloom_depth_rbo);
-    glDeleteVertexArrays(1,&ctx->quad_vao); glDeleteBuffers(1,&ctx->quad_vbo);
-    glDeleteVertexArrays(1,&ctx->skybox_vao); glDeleteBuffers(1,&ctx->skybox_vbo);
-    if(ctx->skybox_on) glDeleteTextures(1,&ctx->skybox_cubemap);
+    SDL_Window* previous_window=SDL_GL_GetCurrentWindow();
+    SDL_GLContext previous=SDL_GL_GetCurrentContext();
+#ifdef __APPLE__
+    CGLContextObj previous_native=CGLGetCurrentContext();
+    if(previous_native==ctx->native_context)previous_native=NULL;
+#endif
+    if(previous==ctx->gl_ctx)previous=NULL;
+    if(eng3d_make_current(ctx)) {
+        eng3d_view_release(ctx);
+        for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(ctx->meshes[i].used) eng3d_mesh_destroy(ctx,mesh_id_for(ctx,i));
+        for(int i=0;i<ENG_3D_MAX_TEXTURES;i++) if(ctx->tex_used[i]) eng3d_tex_destroy(ctx,i+1);
+        for(int i=0;i<ENG_3D_MAX_EMITTERS;i++) if(ctx->emitters[i].used) eng3d_emitter_destroy(ctx,i+1);
+        glDeleteProgram(ctx->shader_main); glDeleteProgram(ctx->shader_shadow);
+        glDeleteProgram(ctx->shader_skybox); glDeleteProgram(ctx->shader_blur);
+        glDeleteProgram(ctx->shader_combine); glDeleteProgram(ctx->shader_particle);
+        glDeleteFramebuffers(1,&ctx->bloom_fbo); glDeleteFramebuffers(1,&ctx->bloom_fbo2);
+        glDeleteFramebuffers(1,&ctx->shadow_fbo);
+        glDeleteTextures(1,&ctx->bloom_color_tex); glDeleteTextures(1,&ctx->bloom_color_tex2);
+        glDeleteTextures(1,&ctx->shadow_depth_tex);
+        glDeleteRenderbuffers(1,&ctx->bloom_depth_rbo);
+        glDeleteVertexArrays(1,&ctx->quad_vao); glDeleteBuffers(1,&ctx->quad_vbo);
+        glDeleteVertexArrays(1,&ctx->skybox_vao); glDeleteBuffers(1,&ctx->skybox_vbo);
+        if(ctx->skybox_on) glDeleteTextures(1,&ctx->skybox_cubemap);
+    } else {
+        /* 失われたcontextのGL名で他contextの資源を削除しない。CPU所有分は解放。 */
+        for(int i=0;i<ENG_3D_MAX_MESHES;++i) {
+            free(ctx->meshes[i].display_vertices);free(ctx->meshes[i].display_indices);free(ctx->meshes[i].groups);
+        }
+        free(ctx->viewport.last);
+    }
     SDL_GL_DeleteContext(ctx->gl_ctx); SDL_DestroyWindow(ctx->window);
+    if(previous)SDL_GL_MakeCurrent(previous_window,previous);
+    SDL_QuitSubSystem(SDL_INIT_VIDEO|SDL_INIT_EVENTS);
+#ifdef __APPLE__
+    /* Cocoaなどのnative hostはSDL currentとは別のことがある。 */
+    if(previous_native && CGLGetCurrentContext()!=previous_native)CGLSetCurrentContext(previous_native);
+#endif
     free(ctx);
 }
 
 bool eng3d_update(ENG_3D* ctx){
+    if(!eng3d_context_active(ctx))return false;
     uint64_t now=SDL_GetPerformanceCounter();
     uint64_t freq=SDL_GetPerformanceFrequency();
     ctx->delta=(float)(now-ctx->last_tick)/(float)freq;
@@ -1391,6 +1462,7 @@ bool eng3d_skybox_load(ENG_3D* ctx,
     ctx->skybox_on=true; return true;
 }
 void eng3d_skybox_draw(ENG_3D* ctx){
+    if(!eng3d_context_active(ctx))return;
     if(!ctx->skybox_on)return;
     glDepthFunc(GL_LEQUAL);
     glUseProgram(ctx->shader_skybox);
@@ -1407,6 +1479,7 @@ void eng3d_skybox_draw(ENG_3D* ctx){
     glDepthFunc(GL_LESS);
 }
 void eng3d_skybox_unload(ENG_3D* ctx){
+    if(!eng3d_context_active(ctx))return;
     if(!ctx->skybox_on)return;
     glDeleteTextures(1,&ctx->skybox_cubemap);
     ctx->skybox_on=false;
@@ -1513,6 +1586,7 @@ static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
  * 描画 パブリック API
  * ══════════════════════════════════════════════════════*/
 void eng3d_begin(ENG_3D* ctx,float r,float g,float b){
+    if(!eng3d_context_active(ctx))return;
     float aspect=(ctx->h>0)?(float)ctx->w/(float)ctx->h:1.f;
     if (ctx->ortho_height > 0) {
         float y=ctx->ortho_height*0.5f, x=y*aspect;
@@ -1543,6 +1617,7 @@ void eng3d_begin(ENG_3D* ctx,float r,float g,float b){
 }
 
 static void draw_model(ENG_3D* ctx, ENG_3D_MeshID mesh_id, const mat4 model) {
+    if(!eng3d_context_active(ctx))return;
     /* シャドウパス */
     Mesh3D* m=find_mesh(ctx,mesh_id);
     if(m && ctx->shadow_on && m->cast_shadow)
@@ -1581,6 +1656,7 @@ void eng3d_draw(ENG_3D* ctx,ENG_3D_MeshID mesh_id,
 
 
 void eng3d_end(ENG_3D* ctx){
+    if(!eng3d_context_active(ctx))return;
     if(ctx->bloom_on){
         /* Fullscreen passes do not read or write the scene depth buffer. */
         GLboolean depth_was_on=glIsEnabled(GL_DEPTH_TEST);
@@ -1613,6 +1689,7 @@ void eng3d_end(ENG_3D* ctx){
  * パーティクルシステム
  * ══════════════════════════════════════════════════════*/
 ENG_3D_EmitterID eng3d_emitter_create(ENG_3D* ctx,int max_p){
+    if(!eng3d_context_active(ctx))return 0;
     for(int i=0;i<ENG_3D_MAX_EMITTERS;i++) if(!ctx->emitters[i].used){
         Emitter3D* e=&ctx->emitters[i]; memset(e,0,sizeof(*e));
         if(max_p<1)max_p=100;
@@ -1628,6 +1705,7 @@ ENG_3D_EmitterID eng3d_emitter_create(ENG_3D* ctx,int max_p){
     return 0;
 }
 void eng3d_emitter_destroy(ENG_3D* ctx,ENG_3D_EmitterID id){
+    if(!eng3d_context_active(ctx))return;
     if(id<1||id>ENG_3D_MAX_EMITTERS||!ctx->emitters[id-1].used)return;
     Emitter3D* e=&ctx->emitters[id-1];
     glDeleteVertexArrays(1,&e->vao); glDeleteBuffers(1,&e->vbo);
@@ -1668,6 +1746,7 @@ void eng3d_emitter_burst(ENG_3D* ctx,ENG_3D_EmitterID id,int count){
 }
 
 void eng3d_emitter_update_draw(ENG_3D* ctx,ENG_3D_EmitterID id){
+    if(!eng3d_context_active(ctx))return;
     if(id<1||id>ENG_3D_MAX_EMITTERS||!ctx->emitters[id-1].used)return;
     Emitter3D* e=&ctx->emitters[id-1];
     float dt=ctx->delta;
