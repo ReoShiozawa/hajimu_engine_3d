@@ -1,7 +1,5 @@
 /* 独立の描画パス。通常の描画ループに副作用を残さず、同じメッシュをインスタンスで描く。 */
-static bool view_context(ENG_3D* ctx) {
-    return ctx && SDL_GL_GetCurrentContext()==ctx->gl_ctx;
-}
+static bool view_context(ENG_3D* ctx) {return eng3d_context_active(ctx);}
 static bool finite_range(const float* v,size_t n,float lo,float hi) {
     for (size_t i=0;i<n;++i) if (!(v[i]>=lo && v[i]<=hi)) return false;
     return true;
