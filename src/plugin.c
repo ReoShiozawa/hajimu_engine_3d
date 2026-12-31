@@ -5,6 +5,9 @@
 #include "hajimu_plugin.h"
 #include "../include/eng_3d.h"
 #include <SDL2/SDL_scancode.h>
+#include <float.h>
+#include <limits.h>
+#include <math.h>
 
 /* ──────────────────────────────────────────────
  * 共通ヘルパー
@@ -347,7 +350,15 @@ static Value p_key_code(int argc, Value* argv){
 /* ══════════════════════════════════════════════
  * 関数テーブル
  * ══════════════════════════════════════════════*/
+#include "indexed_bindings_internal.h"
+
 static HajimuPluginFunc functions[] = {
+    {"メッシュ転送統計", p_transfer_stats, 1,1},
+    {"配列メッシュ作成", p_indexed, 4,4},
+    {"頂点範囲更新", p_update_vertices, 5,5},
+    {"三角形範囲更新", p_update_triangles, 3,3},
+    {"ローカル面選択", p_local_face, 7,7},
+    {"正射影設定", p_cam_ortho, 3,3},
     /* ライフサイクル */
     {"作成",       p_create,  0, 3},
     {"破壊",       p_destroy, 0, 0},

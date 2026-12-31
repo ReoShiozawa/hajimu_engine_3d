@@ -20,7 +20,7 @@ extern "C" {
 typedef struct ENG_3D ENG_3D;
 
 /* ── ID 型 ─────────────────────────────────────────────*/
-typedef int ENG_3D_MeshID;     /* 1-origin; 0=無効 */
+typedef int ENG_3D_MeshID;     /* opaque; 0=無効。破壊したIDは再使用しない */
 typedef int ENG_3D_TexID;      /* 1-origin; 0=なし */
 typedef int ENG_3D_EmitterID;  /* 1-origin; 0=無効 */
 typedef int ENG_3D_NodeID;     /* 1-origin; 0=無効 */
@@ -65,6 +65,7 @@ int     eng3d_height(ENG_3D* ctx);
  * カメラ
  * ══════════════════════════════════════════════════════*/
 void eng3d_cam_perspective(ENG_3D* ctx, float fov_deg, float near_z, float far_z);
+bool eng3d_cam_ortho(ENG_3D* ctx, float height, float near_z, float far_z);
 void eng3d_cam_pos(ENG_3D* ctx, float x, float y, float z);
 void eng3d_cam_target(ENG_3D* ctx, float tx, float ty, float tz);
 void eng3d_cam_lookat(ENG_3D* ctx,
@@ -126,6 +127,24 @@ void eng3d_skybox_unload(ENG_3D* ctx);
 /* ══════════════════════════════════════════════════════
  * メッシュ
  * ══════════════════════════════════════════════════════*/
+/* ローカル座標の表示三角形。精密なCAD曲面・寸法を表すものではない。 */
+typedef struct { float pos[3], normal[3], rgba[4]; } ENG_3D_DisplayVertex;
+#define ENG_3D_MAX_DYNAMIC_VERTICES 250000u
+#define ENG_3D_MAX_DYNAMIC_INDICES 1500000u
+ENG_3D_MeshID eng3d_mesh_indexed(ENG_3D*, const ENG_3D_DisplayVertex*, uint32_t,
+                                  const uint32_t*, uint32_t);
+bool eng3d_mesh_update_vertices(ENG_3D*, ENG_3D_MeshID, uint32_t first,
+                                const ENG_3D_DisplayVertex*, uint32_t count);
+bool eng3d_mesh_update_triangles(ENG_3D*, ENG_3D_MeshID, uint32_t first_triangle,
+                                 const uint32_t*, uint32_t index_count);
+typedef struct {
+    uint32_t index_bytes; /* GPU上のindex 1個の大きさ（2または4） */
+    uint64_t resident_bytes, uploaded_bytes, upload_calls; /* GPUの頂点/indexデータのみ */
+} ENG_3D_MeshTransfer;
+bool eng3d_mesh_transfer(ENG_3D*, ENG_3D_MeshID, ENG_3D_MeshTransfer*);
+/* 最も近い前方交差の三角形番号 (0起点、ミスは -1)。distance は正規化した距離。 */
+int eng3d_mesh_pick_local(ENG_3D*, ENG_3D_MeshID, const float origin[3],
+                          const float direction[3], double* distance);
 ENG_3D_MeshID eng3d_mesh_cube(ENG_3D* ctx, float w, float h, float d);
 ENG_3D_MeshID eng3d_mesh_sphere(ENG_3D* ctx, float r, int slices, int stacks);
 ENG_3D_MeshID eng3d_mesh_plane(ENG_3D* ctx, float w, float d);
