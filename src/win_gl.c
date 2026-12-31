@@ -12,6 +12,22 @@
 #include "win_gl.h"
 
 /* ── 関数ポインタ実体 ────────────────────────────────*/
+PFNGLBLENDFUNCSEPARATEPROC pfn_glBlendFuncSeparate;
+PFNGLBLENDEQUATIONSEPARATEPROC pfn_glBlendEquationSeparate;
+PFNGLDISABLEVERTEXATTRIBARRAYPROC pfn_glDisableVertexAttribArray;
+PFNGLCHECKFRAMEBUFFERSTATUSPROC pfn_glCheckFramebufferStatus;
+PFNGLDRAWBUFFERSPROC pfn_glDrawBuffers;
+PFNGLDRAWELEMENTSINSTANCEDPROC pfn_glDrawElementsInstanced;
+PFNGLCLEARBUFFERFVPROC pfn_glClearBufferfv;
+PFNGLCLEARBUFFERUIVPROC pfn_glClearBufferuiv;
+PFNGLCLEARBUFFERFIPROC pfn_glClearBufferfi;
+PFNGLGETBOOLEANI_VPROC pfn_glGetBooleani_v;
+PFNGLISENABLEDIPROC pfn_glIsEnabledi;
+PFNGLENABLEIPROC pfn_glEnablei;
+PFNGLDISABLEIPROC pfn_glDisablei;
+PFNGLCOLORMASKIPROC pfn_glColorMaski;
+PFNGLBINDSAMPLERPROC pfn_glBindSampler;
+PFNGLGETVERTEXATTRIBIVPROC pfn_glGetVertexAttribiv;
 PFNGLACTIVETEXTUREPROC             pfn_glActiveTexture;
 PFNGLATTACHSHADERPROC              pfn_glAttachShader;
 PFNGLBINDBUFFERPROC                pfn_glBindBuffer;
@@ -66,6 +82,23 @@ PFNGLVERTEXATTRIBPOINTERPROC       pfn_glVertexAttribPointer;
     }
 
 int win_gl_load(void) {
+    LOAD(pfn_glBlendFuncSeparate, "glBlendFuncSeparate")
+    LOAD(pfn_glBlendEquationSeparate, "glBlendEquationSeparate")
+    LOAD(pfn_glDisableVertexAttribArray, "glDisableVertexAttribArray")
+    LOAD(pfn_glCheckFramebufferStatus, "glCheckFramebufferStatus")
+    LOAD(pfn_glDrawBuffers, "glDrawBuffers")
+    LOAD(pfn_glDrawElementsInstanced, "glDrawElementsInstanced")
+    LOAD(pfn_glClearBufferfv, "glClearBufferfv")
+    LOAD(pfn_glClearBufferuiv, "glClearBufferuiv")
+    LOAD(pfn_glClearBufferfi, "glClearBufferfi")
+    LOAD(pfn_glGetBooleani_v, "glGetBooleani_v")
+    LOAD(pfn_glIsEnabledi, "glIsEnabledi")
+    LOAD(pfn_glEnablei, "glEnablei")
+    LOAD(pfn_glDisablei, "glDisablei")
+    LOAD(pfn_glColorMaski, "glColorMaski")
+    LOAD(pfn_glBindSampler, "glBindSampler")
+    LOAD(pfn_glGetVertexAttribiv, "glGetVertexAttribiv")
+
     LOAD(pfn_glActiveTexture,           "glActiveTexture")
     LOAD(pfn_glAttachShader,            "glAttachShader")
     LOAD(pfn_glBindBuffer,              "glBindBuffer")

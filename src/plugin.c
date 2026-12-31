@@ -351,8 +351,25 @@ static Value p_key_code(int argc, Value* argv){
  * 関数テーブル
  * ══════════════════════════════════════════════*/
 #include "indexed_bindings_internal.h"
+#include "viewport_bindings_internal.h"
 
 static HajimuPluginFunc functions[] = {
+    {"ビューポート世界座標",p_view_world,2,2},
+    {"ビューポート近接要素",p_view_feature,3,3},
+    {"ビューポート範囲選択",p_view_objects,4,4},
+    {"カメラ周回",p_cam_orbit,2,2},
+    {"カメラ平行移動",p_cam_pan,3,3},
+    {"カメラ基準点ズーム",p_cam_zoom_at,5,5},
+    {"カメラ全体収容",p_cam_fit,8,8},
+    {"カメラ標準方向",p_cam_standard,1,1},
+    {"ドラッグ拘束位置",p_drag_constraint,5,5},
+    {"UV接線範囲更新",p_surface,3,3},
+    {"面材質範囲設定",p_materials,2,2},
+    {"ビューポート描画",p_view_render,5,7},
+    {"ビューポート選択",p_view_pick,2,2},
+    {"ビューポート画素",p_view_pixels,4,4},
+    {"ビューポートPNG保存",p_view_png,1,1},
+    {"ビューポート解放",p_view_release,0,0},
     {"メッシュ転送統計", p_transfer_stats, 1,1},
     {"配列メッシュ作成", p_indexed, 4,4},
     {"頂点範囲更新", p_update_vertices, 5,5},

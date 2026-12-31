@@ -311,6 +311,10 @@ make install  # → ~/.hajimu/plugins/engine_3d/
 | `3Dカメラ向き(tx, ty, tz)` | 3×float | 注視点のみ設定 |
 | `3D視野設定(fov, near, far)` | 3×float | FOV(度)・クリップ距離 |
 
+### [独立ビューポート・部品配置・PNG・可視面選択](docs/viewport.md)
+
+同じメッシュの多数配置をGPUで描き分け、配置/面ID、深度、画像、ポインタ操作を取得します。開発用のAPIと確認方法は上のリンクを参照してください。
+
 ### [頂点配列から描画する（動的メッシュ）](docs/indexed-mesh.md)
 
 頂点色付きの三角形を配列から作り、変化した頂点・面だけを更新できます。正射影、ローカル面選択、バイト単位の転送統計と[はじむの作例](examples/indexed_panel.jp)があります。

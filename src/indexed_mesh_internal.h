@@ -117,7 +117,7 @@ bool eng3d_mesh_update_vertices(ENG_3D* ctx, ENG_3D_MeshID id, uint32_t first,
         if (next<m->bounds.min[k]) m->bounds.min[k]=next;
         if (next>m->bounds.max[k]) m->bounds.max[k]=next;
     }
-    memcpy(m->display_vertices+first,verts,size);
+    memcpy(m->display_vertices+first,verts,size); ++ctx->geometry_epoch;
     if (may_shrink) display_bounds(m);
     return true;
 }
@@ -139,7 +139,7 @@ bool eng3d_mesh_update_triangles(ENG_3D* ctx, ENG_3D_MeshID id, uint32_t first,
     glBindVertexArray(0);
     if (glGetError()!=GL_NO_ERROR) return false;
     m->transfer.uploaded_bytes+=bytes; ++m->transfer.upload_calls;
-    memcpy(m->display_indices+offset,idx,n*sizeof(*idx));
+    memcpy(m->display_indices+offset,idx,n*sizeof(*idx)); ++ctx->geometry_epoch;
     return true;
 }
 
