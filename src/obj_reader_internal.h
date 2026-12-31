@@ -106,7 +106,7 @@ ENG_3D_MeshID eng3d_mesh_load_obj(ENG_3D* ctx,const char* path) {
     mesh_default(m);
     compute_bounds(m,verts,(uint32_t)vi);
     upload_mesh(m,verts,(uint32_t)vi,idx,(uint32_t)vi);
-    result=slot+1;
+    result=mesh_id_for(ctx,slot);
 finish:
     fclose(fp); free(pos); free(nor); free(uv); free(verts); free(idx);
     return result;

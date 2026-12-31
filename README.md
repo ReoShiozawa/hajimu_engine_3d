@@ -311,6 +311,10 @@ make install  # → ~/.hajimu/plugins/engine_3d/
 | `3Dカメラ向き(tx, ty, tz)` | 3×float | 注視点のみ設定 |
 | `3D視野設定(fov, near, far)` | 3×float | FOV(度)・クリップ距離 |
 
+### [頂点配列から描画する（動的メッシュ）](docs/indexed-mesh.md)
+
+頂点色付きの三角形を配列から作り、変化した頂点・面だけを更新できます。正射影、ローカル面選択、バイト単位の転送統計と[はじむの作例](examples/indexed_panel.jp)があります。
+
 ### メッシュ生成
 
 | 関数 | 引数 | 戻り値 | 説明 |

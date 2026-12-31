@@ -35,6 +35,7 @@
 #include <string.h>
 #include <math.h>
 #include <float.h>
+#include <limits.h>
 
 /* ══════════════════════════════════════════════════════
  * 定数 / マクロ
@@ -90,10 +91,15 @@ static void  v3_cross(vec3 r, const vec3 a, const vec3 b){
 static float v3_len(const vec3 v){ return sqrtf(v3_dot(v,v)); }
 static void  v3_norm(vec3 v){ float l=v3_len(v); if(l>1e-8f){v[0]/=l;v[1]/=l;v[2]/=l;} }
 static void  v3_sub(vec3 r,const vec3 a,const vec3 b){r[0]=a[0]-b[0];r[1]=a[1]-b[1];r[2]=a[2]-b[2];}
+static void camera_right(vec3 out, const vec3 front, const vec3 up) {
+    v3_cross(out,front,up);
+    if (v3_dot(out,out)<1e-10f) { const vec3 alt={0,0,1}; v3_cross(out,front,alt); }
+    v3_norm(out);
+}
 static void m4_lookat(mat4 m, const vec3 eye, const vec3 at, const vec3 up_hint) {
     vec3 f,s,u;
     v3_sub(f,at,eye); v3_norm(f);
-    v3_cross(s,f,up_hint); v3_norm(s);
+    camera_right(s,f,up_hint);
     v3_cross(u,s,f);
     memset(m,0,64);
     m[0]=s[0]; m[4]=s[1]; m[8] =s[2];
@@ -162,6 +168,9 @@ typedef struct { float p[3], n[3], uv[2], t[3]; } Vertex3D; /* pos/normal/uv/tan
 
 typedef struct {
     unsigned int vao, vbo, ebo;
+    ENG_3D_DisplayVertex *display_vertices; /* 動的メッシュだけが所有 */
+    uint32_t *display_indices;
+    ENG_3D_MeshTransfer transfer;
     int          index_count, vertex_count;
     float        color[4];
     float        emissive[3]; float emissive_int;
@@ -231,7 +240,7 @@ struct ENG_3D {
 
     /* カメラ */
     vec3  cam_pos, cam_target;
-    float fov, near_z, far_z;
+    float fov, near_z, far_z, ortho_height;
     mat4  mat_proj, mat_view;
     /* 前frame のキー状態 (KeyDown/Up 判定用) */
     uint8_t prev_keys[SDL_NUM_SCANCODES];
@@ -272,6 +281,8 @@ struct ENG_3D {
     bool  fog_on;
 
     /* メッシュ / テクスチャ */
+    uint32_t mesh_generations[ENG_3D_MAX_MESHES];
+    size_t dynamic_bytes;
     Mesh3D       meshes  [ENG_3D_MAX_MESHES];
     unsigned int textures[ENG_3D_MAX_TEXTURES];
     bool         tex_used[ENG_3D_MAX_TEXTURES];
@@ -310,6 +321,9 @@ static const char* VERT_MAIN =
 "layout(location=1) in vec3 aNormal;\n"
 "layout(location=2) in vec2 aUV;\n"
 "layout(location=3) in vec3 aTangent;\n"
+"layout(location=4) in vec4 aColor;\n"
+"uniform int uVertexColor;\n"
+"out vec4 vColor;\n"
 "uniform mat4 uMVP;\n"
 "uniform mat4 uModel;\n"
 "uniform mat3 uNM;\n"       /* 法線行列 */
@@ -321,10 +335,11 @@ static const char* VERT_MAIN =
 "void main(){\n"
 "  vec4 wPos=uModel*vec4(aPos,1.0);\n"
 "  vFragPos=wPos.xyz;\n"
+"  vColor=(uVertexColor!=0)?aColor:vec4(1.0);\n"
 "  vUV=aUV;\n"
 "  vFragPosLS=uLightSpace*wPos;\n"
-"  vec3 T=normalize(uNM*aTangent);\n"
 "  vec3 N=normalize(uNM*aNormal);\n"
+"  vec3 T=(uVertexColor!=0)?cross(N,abs(N.y)<0.9?vec3(0.,1.,0.):vec3(1.,0.,0.)):normalize(uNM*aTangent);\n"
 "  T=normalize(T-dot(T,N)*N);\n"
 "  vec3 B=cross(N,T);\n"
 "  vTBN=mat3(T,B,N);\n"
@@ -335,6 +350,7 @@ static const char* VERT_MAIN =
 static const char* FRAG_MAIN =
 "#version 330 core\n"
 "in vec3 vFragPos;\n"
+"in vec4 vColor;\n"
 "in vec2 vUV;\n"
 "in vec4 vFragPosLS;\n"
 "in mat3 vTBN;\n"
@@ -390,7 +406,7 @@ static const char* FRAG_MAIN =
 "}\n"
 "\n"
 "void main(){\n"
-"  vec3 base=(uHasTex!=0)?texture(uAlbedo,vUV).rgb:uColor.rgb;\n"
+"  vec3 base=(uHasTex!=0)?texture(uAlbedo,vUV).rgb:uColor.rgb; base*=vColor.rgb;\n"
 "  vec3 N;\n"
 "  if(uHasNM!=0){\n"
 "    N=texture(uNormalMap,vUV).rgb*2.0-1.0;\n"
@@ -452,7 +468,7 @@ static const char* FRAG_MAIN =
 "  } else if(uFogMode==0 && uFogEnd>uFogStart){\n"
 "    /* linear fog は fogMode==-1 を使わず別扱いにするため ここには来ない */\n"
 "  }\n"
-"  FragColor=vec4(final_color,uColor.a);\n"
+"  FragColor=vec4(final_color,uColor.a*vColor.a);\n"
 "}\n";
 
 /* ── シャドウパス 頂点 ─*/
@@ -668,8 +684,18 @@ static void compute_bounds(Mesh3D* m, Vertex3D* verts, uint32_t vcnt){
     }
 }
 
+/* 下位のスロットと世代を1つの正のIDに符号化。初回IDは旧版と同じ。
+ * 世代が尽きたスロットは再使用せず、古い参照が別の物体へ向くことを防ぐ。 */
+static int mesh_id_for(const ENG_3D* ctx, int slot) {
+    return (int)(ctx->mesh_generations[slot] * ENG_3D_MAX_MESHES + slot + 1u);
+}
+static Mesh3D* find_mesh(ENG_3D* ctx, int id) {
+    if (!ctx || id <= 0) return NULL;
+    int slot = (id - 1) % ENG_3D_MAX_MESHES;
+    return ctx->meshes[slot].used && mesh_id_for(ctx, slot) == id ? &ctx->meshes[slot] : NULL;
+}
 static int alloc_mesh_slot(ENG_3D* ctx){
-    for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(!ctx->meshes[i].used) return i;
+    for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(!ctx->meshes[i].used && ctx->mesh_generations[i] <= (uint32_t)(INT_MAX-1-i)/ENG_3D_MAX_MESHES) return i;
     return -1;
 }
 
@@ -739,7 +765,7 @@ ENG_3D_MeshID eng3d_mesh_cube(ENG_3D* ctx, float w, float h, float d){
     Mesh3D* m=&ctx->meshes[slot]; mesh_default(m);
     compute_bounds(m,verts,24);
     upload_mesh(m,verts,24,idx,36);
-    return slot+1;
+    return mesh_id_for(ctx,slot);
 }
 
 ENG_3D_MeshID eng3d_mesh_sphere(ENG_3D* ctx, float r, int slices, int stacks){
@@ -777,7 +803,7 @@ ENG_3D_MeshID eng3d_mesh_sphere(ENG_3D* ctx, float r, int slices, int stacks){
     compute_bounds(m,verts,(uint32_t)vcnt);
     upload_mesh(m,verts,(uint32_t)vcnt,idx,(uint32_t)icnt);
     free(verts); free(idx);
-    return slot+1;
+    return mesh_id_for(ctx,slot);
 }
 
 ENG_3D_MeshID eng3d_mesh_plane(ENG_3D* ctx, float w, float d){
@@ -794,7 +820,7 @@ ENG_3D_MeshID eng3d_mesh_plane(ENG_3D* ctx, float w, float d){
     Mesh3D* m=&ctx->meshes[slot]; mesh_default(m);
     compute_bounds(m,verts,4);
     upload_mesh(m,verts,4,idx,6);
-    return slot+1;
+    return mesh_id_for(ctx,slot);
 }
 
 ENG_3D_MeshID eng3d_mesh_cylinder(ENG_3D* ctx, float r, float h, int segs){
@@ -851,7 +877,7 @@ ENG_3D_MeshID eng3d_mesh_cylinder(ENG_3D* ctx, float r, float h, int segs){
     compute_bounds(m,verts,(uint32_t)vi);
     upload_mesh(m,verts,(uint32_t)vi,idx,(uint32_t)ii);
     free(verts); free(idx);
-    return slot+1;
+    return mesh_id_for(ctx,slot);
 }
 
 ENG_3D_MeshID eng3d_mesh_capsule(ENG_3D* ctx, float r, float h, int segs){
@@ -898,7 +924,7 @@ ENG_3D_MeshID eng3d_mesh_capsule(ENG_3D* ctx, float r, float h, int segs){
     compute_bounds(m,verts,(uint32_t)vi);
     upload_mesh(m,verts,(uint32_t)vi,idx,(uint32_t)ii);
     free(verts); free(idx);
-    return slot+1;
+    return mesh_id_for(ctx,slot);
 }
 
 ENG_3D_MeshID eng3d_mesh_torus(ENG_3D* ctx, float R, float r, int segsR, int segsr){
@@ -937,7 +963,7 @@ ENG_3D_MeshID eng3d_mesh_torus(ENG_3D* ctx, float R, float r, int segsR, int seg
     compute_bounds(m,verts,(uint32_t)vi);
     upload_mesh(m,verts,(uint32_t)vi,idx,(uint32_t)ii);
     free(verts); free(idx);
-    return slot+1;
+    return mesh_id_for(ctx,slot);
 }
 
 /* ══════════════════════════════════════════════════════
@@ -945,18 +971,27 @@ ENG_3D_MeshID eng3d_mesh_torus(ENG_3D* ctx, float R, float r, int segsR, int seg
  * ══════════════════════════════════════════════════════*/
 #include "obj_reader_internal.h"
 
+#include "indexed_mesh_internal.h"
+
 void eng3d_mesh_destroy(ENG_3D* ctx, ENG_3D_MeshID id){
-    if(id<1||id>ENG_3D_MAX_MESHES||!ctx->meshes[id-1].used) return;
-    Mesh3D* m=&ctx->meshes[id-1];
+    Mesh3D* m=find_mesh(ctx,id);
+    if (!m) return;
+    if (m->display_vertices) {
+        ctx->dynamic_bytes -= sizeof(*m->display_vertices)*(size_t)m->vertex_count
+                              + sizeof(uint32_t)*(size_t)m->index_count;
+        free(m->display_vertices);
+        free(m->display_indices);
+    }
+    ++ctx->mesh_generations[m-ctx->meshes];
     glDeleteVertexArrays(1,&m->vao);
     glDeleteBuffers(1,&m->vbo);
     glDeleteBuffers(1,&m->ebo);
     memset(m,0,sizeof(*m));
 }
 
-int          eng3d_mesh_vertex_count(ENG_3D* ctx,ENG_3D_MeshID id){ return (id>=1&&id<=ENG_3D_MAX_MESHES)?ctx->meshes[id-1].vertex_count:0; }
+int          eng3d_mesh_vertex_count(ENG_3D* ctx,ENG_3D_MeshID id){ Mesh3D* m=find_mesh(ctx,id); return m?m->vertex_count:0; }
 ENG_3D_AABB  eng3d_mesh_bounds     (ENG_3D* ctx,ENG_3D_MeshID id){
-    if(id>=1&&id<=ENG_3D_MAX_MESHES) return ctx->meshes[id-1].bounds;
+    Mesh3D* m=find_mesh(ctx,id); if(m) return m->bounds;
     ENG_3D_AABB a; memset(&a,0,sizeof(a)); return a;
 }
 
@@ -1004,16 +1039,15 @@ void eng3d_tex_destroy(ENG_3D* ctx, ENG_3D_TexID id){
 /* ══════════════════════════════════════════════════════
  * マテリアルセッター
  * ══════════════════════════════════════════════════════*/
-#define MESH_OK(ctx,id) ((id)>=1&&(id)<=ENG_3D_MAX_MESHES&&(ctx)->meshes[(id)-1].used)
-void eng3d_mesh_color      (ENG_3D* ctx,ENG_3D_MeshID id,float r,float g,float b,float a){if(!MESH_OK(ctx,id))return;float*c=ctx->meshes[id-1].color;c[0]=r;c[1]=g;c[2]=b;c[3]=a;}
-void eng3d_mesh_texture    (ENG_3D* ctx,ENG_3D_MeshID id,ENG_3D_TexID t){if(!MESH_OK(ctx,id))return;ctx->meshes[id-1].tex_id=t;}
-void eng3d_mesh_normal_map (ENG_3D* ctx,ENG_3D_MeshID id,ENG_3D_TexID t){if(!MESH_OK(ctx,id))return;ctx->meshes[id-1].normal_map_id=t;}
-void eng3d_mesh_specular   (ENG_3D* ctx,ENG_3D_MeshID id,float in,float sh){if(!MESH_OK(ctx,id))return;ctx->meshes[id-1].spec_intensity=in;ctx->meshes[id-1].shininess=sh;}
-void eng3d_mesh_emissive   (ENG_3D* ctx,ENG_3D_MeshID id,float r,float g,float b,float in){if(!MESH_OK(ctx,id))return;float*e=ctx->meshes[id-1].emissive;e[0]=r;e[1]=g;e[2]=b;ctx->meshes[id-1].emissive_int=in;}
-void eng3d_mesh_wireframe  (ENG_3D* ctx,ENG_3D_MeshID id,bool on){if(!MESH_OK(ctx,id))return;ctx->meshes[id-1].wireframe=on;}
-void eng3d_mesh_cast_shadow(ENG_3D* ctx,ENG_3D_MeshID id,bool on){if(!MESH_OK(ctx,id))return;ctx->meshes[id-1].cast_shadow=on;}
-void eng3d_mesh_receive_shadow(ENG_3D* ctx,ENG_3D_MeshID id,bool on){if(!MESH_OK(ctx,id))return;ctx->meshes[id-1].receive_shadow=on;}
-void eng3d_mesh_transparent(ENG_3D* ctx,ENG_3D_MeshID id,bool on){if(!MESH_OK(ctx,id))return;ctx->meshes[id-1].transparent=on;}
+void eng3d_mesh_color      (ENG_3D* ctx,ENG_3D_MeshID id,float r,float g,float b,float a){Mesh3D* m=find_mesh(ctx,id);if(!m)return;float*c=m->color;c[0]=r;c[1]=g;c[2]=b;c[3]=a;}
+void eng3d_mesh_texture    (ENG_3D* ctx,ENG_3D_MeshID id,ENG_3D_TexID t){Mesh3D* m=find_mesh(ctx,id);if(!m)return;m->tex_id=t;}
+void eng3d_mesh_normal_map (ENG_3D* ctx,ENG_3D_MeshID id,ENG_3D_TexID t){Mesh3D* m=find_mesh(ctx,id);if(!m)return;m->normal_map_id=t;}
+void eng3d_mesh_specular   (ENG_3D* ctx,ENG_3D_MeshID id,float in,float sh){Mesh3D* m=find_mesh(ctx,id);if(!m)return;m->spec_intensity=in;m->shininess=sh;}
+void eng3d_mesh_emissive   (ENG_3D* ctx,ENG_3D_MeshID id,float r,float g,float b,float in){Mesh3D* m=find_mesh(ctx,id);if(!m)return;float*e=m->emissive;e[0]=r;e[1]=g;e[2]=b;m->emissive_int=in;}
+void eng3d_mesh_wireframe  (ENG_3D* ctx,ENG_3D_MeshID id,bool on){Mesh3D* m=find_mesh(ctx,id);if(!m)return;m->wireframe=on;}
+void eng3d_mesh_cast_shadow(ENG_3D* ctx,ENG_3D_MeshID id,bool on){Mesh3D* m=find_mesh(ctx,id);if(!m)return;m->cast_shadow=on;}
+void eng3d_mesh_receive_shadow(ENG_3D* ctx,ENG_3D_MeshID id,bool on){Mesh3D* m=find_mesh(ctx,id);if(!m)return;m->receive_shadow=on;}
+void eng3d_mesh_transparent(ENG_3D* ctx,ENG_3D_MeshID id,bool on){Mesh3D* m=find_mesh(ctx,id);if(!m)return;m->transparent=on;}
 
 /* ══════════════════════════════════════════════════════
  * FBO / ブルーム / シャドウセットアップ
@@ -1181,7 +1215,7 @@ ENG_3D* eng3d_create(const char* title,int w,int h){
 
 void eng3d_destroy(ENG_3D* ctx){
     if(!ctx) return;
-    for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(ctx->meshes[i].used) eng3d_mesh_destroy(ctx,i+1);
+    for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(ctx->meshes[i].used) eng3d_mesh_destroy(ctx,mesh_id_for(ctx,i));
     for(int i=0;i<ENG_3D_MAX_TEXTURES;i++) if(ctx->tex_used[i]) eng3d_tex_destroy(ctx,i+1);
     for(int i=0;i<ENG_3D_MAX_EMITTERS;i++) if(ctx->emitters[i].used) eng3d_emitter_destroy(ctx,i+1);
     glDeleteProgram(ctx->shader_main); glDeleteProgram(ctx->shader_shadow);
@@ -1232,7 +1266,12 @@ int   eng3d_height(ENG_3D* ctx){ return ctx->h; }
 /* ══════════════════════════════════════════════════════
  * カメラ
  * ══════════════════════════════════════════════════════*/
-void eng3d_cam_perspective(ENG_3D* ctx,float fov,float n,float f){ctx->fov=fov;ctx->near_z=n;ctx->far_z=f;}
+void eng3d_cam_perspective(ENG_3D* ctx,float fov,float n,float f){ctx->ortho_height=0;ctx->fov=fov;ctx->near_z=n;ctx->far_z=f;}
+bool eng3d_cam_ortho(ENG_3D* ctx,float height,float n,float f) {
+    if (!ctx || !isfinite(height) || height<1e-8f || height>1e9f ||
+        !isfinite(n) || !isfinite(f) || n<=0 || f<=n || f>1e12f) return false;
+    ctx->ortho_height=height; ctx->near_z=n; ctx->far_z=f; return true;
+}
 void eng3d_cam_pos   (ENG_3D* ctx,float x,float y,float z){ctx->cam_pos[0]=x;ctx->cam_pos[1]=y;ctx->cam_pos[2]=z;}
 void eng3d_cam_target(ENG_3D* ctx,float tx,float ty,float tz){ctx->cam_target[0]=tx;ctx->cam_target[1]=ty;ctx->cam_target[2]=tz;}
 void eng3d_cam_lookat(ENG_3D* ctx,float ex,float ey,float ez,float tx,float ty,float tz){eng3d_cam_pos(ctx,ex,ey,ez);eng3d_cam_target(ctx,tx,ty,tz);}
@@ -1241,7 +1280,7 @@ void eng3d_cam_vectors(ENG_3D* ctx,
 {
     vec3 f,s,u,up_hint={0,1,0};
     v3_sub(f,ctx->cam_target,ctx->cam_pos); v3_norm(f);
-    v3_cross(s,f,up_hint); v3_norm(s);
+    camera_right(s,f,up_hint);
     v3_cross(u,s,f);
     if(fx)*fx=f[0]; if(fy)*fy=f[1]; if(fz)*fz=f[2];
     if(rx)*rx=s[0]; if(ry)*ry=s[1]; if(rz)*rz=s[2];
@@ -1387,8 +1426,7 @@ static void set_lighting_uniforms(ENG_3D* ctx,unsigned int prog){
 static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
                                ENG_3D_MeshID mesh_id, const mat4 model)
 {
-    if(mesh_id<1||mesh_id>ENG_3D_MAX_MESHES||!ctx->meshes[mesh_id-1].used)return;
-    Mesh3D* m=&ctx->meshes[mesh_id-1];
+    Mesh3D* m=find_mesh(ctx,mesh_id); if(!m)return;
     mat4 mvp,tmp;
     m4_mul(tmp,ctx->mat_view,model); m4_mul(mvp,ctx->mat_proj,tmp);
     float nm[9]; m4_normal(nm,model);
@@ -1396,6 +1434,7 @@ static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
     if(UL(prog,"uNM")>=0) UM3(prog,"uNM",nm);
     UM4(prog,"uLightSpace",ctx->mat_light_space);
     U4F(prog,"uColor",m->color);
+    U1I(prog,"uVertexColor",m->display_vertices!=NULL);
     U3F(prog,"uEmissive",m->emissive);
     U1F(prog,"uEmissiveInt",m->emissive_int);
     U1F(prog,"uSpecInt",m->spec_intensity);
@@ -1422,7 +1461,8 @@ static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
     if(m->wireframe) glPolygonMode(GL_FRONT_AND_BACK,GL_LINE);
     if(m->transparent){glEnable(GL_BLEND);glDepthMask(GL_FALSE);}
     glBindVertexArray(m->vao);
-    glDrawElements(GL_TRIANGLES,(GLsizei)m->index_count,GL_UNSIGNED_INT,0);
+    glDrawElements(GL_TRIANGLES,(GLsizei)m->index_count,
+                   m->transfer.index_bytes==2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT,0);
     glBindVertexArray(0);
     if(m->wireframe) glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
     if(m->transparent) glDepthMask(GL_TRUE);
@@ -1433,7 +1473,10 @@ static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
  * ══════════════════════════════════════════════════════*/
 void eng3d_begin(ENG_3D* ctx,float r,float g,float b){
     float aspect=(ctx->h>0)?(float)ctx->w/(float)ctx->h:1.f;
-    m4_perspective(ctx->mat_proj,DEG2RAD(ctx->fov),aspect,ctx->near_z,ctx->far_z);
+    if (ctx->ortho_height > 0) {
+        float y=ctx->ortho_height*0.5f, x=y*aspect;
+        m4_ortho(ctx->mat_proj,-x,x,-y,y,ctx->near_z,ctx->far_z);
+    } else m4_perspective(ctx->mat_proj,DEG2RAD(ctx->fov),aspect,ctx->near_z,ctx->far_z);
     vec3 up={0,1,0};
     m4_lookat(ctx->mat_view,ctx->cam_pos,ctx->cam_target,up);
     /* シャドウ行列だけ事前計算 */
@@ -1460,8 +1503,8 @@ void eng3d_begin(ENG_3D* ctx,float r,float g,float b){
 
 static void draw_model(ENG_3D* ctx, ENG_3D_MeshID mesh_id, const mat4 model) {
     /* シャドウパス */
-    if(ctx->shadow_on&&mesh_id>=1&&mesh_id<=ENG_3D_MAX_MESHES
-       &&ctx->meshes[mesh_id-1].used&&ctx->meshes[mesh_id-1].cast_shadow)
+    Mesh3D* m=find_mesh(ctx,mesh_id);
+    if(m && ctx->shadow_on && m->cast_shadow)
     {
         glBindFramebuffer(GL_FRAMEBUFFER,ctx->shadow_fbo);
         glViewport(0,0,SHADOW_MAP_W,SHADOW_MAP_H);
@@ -1470,8 +1513,9 @@ static void draw_model(ENG_3D* ctx, ENG_3D_MeshID mesh_id, const mat4 model) {
         glCullFace(GL_FRONT);
         glUniformMatrix4fv(UL(ctx->shader_shadow,"uModel"),1,GL_FALSE,model);
         glUniformMatrix4fv(UL(ctx->shader_shadow,"uLightSpace"),1,GL_FALSE,ctx->mat_light_space);
-        glBindVertexArray(ctx->meshes[mesh_id-1].vao);
-        glDrawElements(GL_TRIANGLES,(GLsizei)ctx->meshes[mesh_id-1].index_count,GL_UNSIGNED_INT,0);
+        glBindVertexArray(m->vao);
+        glDrawElements(GL_TRIANGLES,(GLsizei)m->index_count,
+                   m->transfer.index_bytes==2 ? GL_UNSIGNED_SHORT : GL_UNSIGNED_INT,0);
         glBindVertexArray(0);
         glCullFace(GL_BACK);
         if(ctx->bloom_on) glBindFramebuffer(GL_FRAMEBUFFER,ctx->bloom_fbo);
@@ -1663,7 +1707,7 @@ void eng3d_node_parent(ENG_3D* ctx,ENG_3D_NodeID child,ENG_3D_NodeID parent) {
         if (i == (int)child-1) return;
     ctx->nodes[child-1].parent=(int)parent-1;
 }
-void eng3d_node_mesh  (ENG_3D* ctx,ENG_3D_NodeID id,ENG_3D_MeshID mesh){if(id<1||id>ENG_3D_MAX_NODES)return;ctx->nodes[id-1].mesh=mesh;}
+void eng3d_node_mesh  (ENG_3D* ctx,ENG_3D_NodeID id,ENG_3D_MeshID mesh){if(!live_node(ctx,id) || (mesh && !find_mesh(ctx,mesh)))return;ctx->nodes[id-1].mesh=mesh;}
 void eng3d_node_pos   (ENG_3D* ctx,ENG_3D_NodeID id,float x,float y,float z){if(id<1||id>ENG_3D_MAX_NODES)return;SceneNode*n=&ctx->nodes[id-1];n->lpos[0]=x;n->lpos[1]=y;n->lpos[2]=z;}
 void eng3d_node_rot   (ENG_3D* ctx,ENG_3D_NodeID id,float x,float y,float z){if(id<1||id>ENG_3D_MAX_NODES)return;SceneNode*n=&ctx->nodes[id-1];n->lrot[0]=x;n->lrot[1]=y;n->lrot[2]=z;}
 void eng3d_node_scale (ENG_3D* ctx,ENG_3D_NodeID id,float x,float y,float z){if(id<1||id>ENG_3D_MAX_NODES)return;SceneNode*n=&ctx->nodes[id-1];n->lscale[0]=x;n->lscale[1]=y;n->lscale[2]=z;}
@@ -1784,7 +1828,7 @@ ENG_3D_RayHit eng3d_raycast(ENG_3D* ctx,float ox,float oy,float oz,float dx,floa
         if(ray_aabb(ro,rd,&m->bounds,&t)&&t<best){
             best=t; hit.hit=true; hit.dist=t;
             hit.x=ro[0]+rd[0]*t; hit.y=ro[1]+rd[1]*t; hit.z=ro[2]+rd[2]*t;
-            hit.mesh_id=i+1;
+            hit.mesh_id=mesh_id_for(ctx,i);
         }
     }
     return hit;
@@ -1798,8 +1842,14 @@ ENG_3D_RayHit eng3d_raycast_screen(ENG_3D* ctx,float sx,float sy){
     float vx=ndcx*tanf_fov*aspect, vy=ndcy*tanf_fov;
     vec3 front,s,u,up={0,1,0};
     v3_sub(front,ctx->cam_target,ctx->cam_pos); v3_norm(front);
-    v3_cross(s,front,up); v3_norm(s);
+    camera_right(s,front,up);
     v3_cross(u,s,front);
+    if (ctx->ortho_height>0) {
+        float x=ndcx*aspect*ctx->ortho_height*0.5f, y=ndcy*ctx->ortho_height*0.5f;
+        return eng3d_raycast(ctx,ctx->cam_pos[0]+s[0]*x+u[0]*y,
+             ctx->cam_pos[1]+s[1]*x+u[1]*y,ctx->cam_pos[2]+s[2]*x+u[2]*y,
+             front[0],front[1],front[2]);
+    }
     float dx=s[0]*vx+u[0]*vy+front[0];
     float dy=s[1]*vx+u[1]*vy+front[1];
     float dz=s[2]*vx+u[2]*vy+front[2];
