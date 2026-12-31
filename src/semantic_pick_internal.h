@@ -126,15 +126,15 @@ static void cycle_add(ENG_3D_CycleHit* out,uint32_t* n,uint32_t cap,bool* overfl
     }
     if(*n<cap){out[(*n)++]=h;return;}
     *overflow=true;
-    uint32_t far=0;for(uint32_t i=1;i<*n;++i)if(cycle_compare(out+i,out+far)>0)far=i;
-    if(cycle_compare(&h,out+far)<0)out[far]=h;
+    uint32_t farthest=0;for(uint32_t i=1;i<*n;++i)if(cycle_compare(out+i,out+farthest)>0)farthest=i;
+    if(cycle_compare(&h,out+farthest)<0)out[farthest]=h;
 }
 int eng3d_view_cycle(ENG_3D* ctx,int x,int y,bool include_backfaces,ENG_3D_CycleHit* out,uint32_t cap,bool* overflow) {
     if(!ctx||!out||!overflow||!cap||cap>256)return -1;
     ViewportTarget* t=&ctx->viewport;
     if(!t->valid||t->geometry_epoch!=ctx->geometry_epoch||x<0||y<0||x>=t->width||y>=t->height)return -1;
-    double origin[3],far[3],direction[3];if(!cycle_ndc(t,x,y,-1,origin)||!cycle_ndc(t,x,y,1,far))return -1;
-    for(int k=0;k<3;++k)direction[k]=far[k]-origin[k];
+    double origin[3],farPoint[3],direction[3];if(!cycle_ndc(t,x,y,-1,origin)||!cycle_ndc(t,x,y,1,farPoint))return -1;
+    for(int k=0;k<3;++k)direction[k]=farPoint[k]-origin[k];
     double max=sqrt(display_dot(direction,direction));if(!(max>0)||!isfinite(max))return -1;
     for(int k=0;k<3;++k)direction[k]/=max;
     ENG_3D_CycleHit candidates[256];uint32_t n=0;bool truncated=false;uint64_t work=0;
