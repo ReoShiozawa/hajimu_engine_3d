@@ -361,6 +361,7 @@ static Value p_key_code(int argc, Value* argv){
 #include "indexed_bindings_internal.h"
 #include "viewport_bindings_internal.h"
 #include "system_mesh_bindings_internal.h"
+#include "semantic_pick_bindings_internal.h"
 
 static Value p_hidden_create(int argc,Value* args) {
     uint32_t w,h;if(argc!=2||!exact_uint(args,4096,&w)||!exact_uint(args+1,4096,&h)||!w||!h)return vB(false);
@@ -370,6 +371,10 @@ static Value p_hidden_create(int argc,Value* args) {
 static Value p_make_current(int argc,Value* a){(void)argc;(void)a;return vB(eng3d_make_current(g_ctx));}
 static Value p_window_visible(int argc,Value* a){if(argc==1&&a->type==VALUE_BOOL)eng3d_set_visible(g_ctx,a->boolean);return vNULL();}
 static HajimuPluginFunc functions[] = {
+    {"メッシュ意味ID設定",p_semantics,4,4},
+    {"ビューポート意味選択",p_semantic_pick,3,3},
+    {"メッシュ選択索引準備",p_prepare_pick,1,1},
+    {"ビューポート選択候補列",p_cycle_pick,4,4},
     {"オフスクリーン作成",p_hidden_create,2,2},
     {"コンテキスト有効化",p_make_current,0,0},
     {"ウィンドウ表示設定",p_window_visible,1,1},
