@@ -538,7 +538,7 @@ HAJIMU_PLUGIN_ABI_EXPORT()
 HAJIMU_PLUGIN_EXPORT HajimuPluginInfo* hajimu_plugin_init(void){
     static HajimuPluginInfo info = {
         .name         = "jp_engine_3d",
-        .version      = "2.0.2",
+        .version      = "2.1.0",
         .author       = "jp-engine_3d contributors",
         .description  = "Unity レベル 3D エンジン - シャドウ/法線マップ/パーティクル/アニメ/レイキャスト",
         .functions    = functions,
