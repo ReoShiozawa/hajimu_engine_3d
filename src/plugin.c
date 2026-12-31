@@ -2,6 +2,12 @@
  * jp-engine_3d  plugin.c  v2.0.0
  * Unity レベル 3D エンジン - はじむプラグインバインディング
  */
+/* RTLD_NOLOAD is an extension intentionally limited to authorized loaded modules. */
+#if defined(__APPLE__)
+#define _DARWIN_C_SOURCE 1
+#elif defined(__linux__)
+#define _GNU_SOURCE 1
+#endif
 #include "hajimu_plugin.h"
 #include "../include/eng_3d.h"
 #include <SDL2/SDL_scancode.h>
@@ -352,8 +358,13 @@ static Value p_key_code(int argc, Value* argv){
  * ══════════════════════════════════════════════*/
 #include "indexed_bindings_internal.h"
 #include "viewport_bindings_internal.h"
+#include "system_mesh_bindings_internal.h"
 
 static HajimuPluginFunc functions[] = {
+    {"バッファメッシュ作成",p_mesh_buffers,3,3},
+    {"バッファ頂点範囲更新",p_mesh_buffer_vertices,4,4},
+    {"バッファ三角形範囲更新",p_mesh_buffer_triangles,4,4},
+    {"バッファUV接線更新",p_mesh_buffer_surface,4,4},
     {"ビューポート世界座標",p_view_world,2,2},
     {"ビューポート近接要素",p_view_feature,3,3},
     {"ビューポート範囲選択",p_view_objects,4,4},

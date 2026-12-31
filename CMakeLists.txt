@@ -54,6 +54,7 @@ else()
         ${SDL2_LIBRARIES}
         OpenGL::GL
         m
+        ${CMAKE_DL_LIBS}
     )
 endif()
 
