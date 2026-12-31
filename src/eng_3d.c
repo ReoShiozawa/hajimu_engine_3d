@@ -1595,6 +1595,7 @@ static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
 #include "viewport_internal.h"
 #include "navigation_internal.h"
 #include "semantic_pick_internal.h"
+#include "section_cap_internal.h"
 
 /* ══════════════════════════════════════════════════════
  * 描画 パブリック API

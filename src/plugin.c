@@ -370,7 +370,16 @@ static Value p_hidden_create(int argc,Value* args) {
 }
 static Value p_make_current(int argc,Value* a){(void)argc;(void)a;return vB(eng3d_make_current(g_ctx));}
 static Value p_window_visible(int argc,Value* a){if(argc==1&&a->type==VALUE_BOOL)eng3d_set_visible(g_ctx,a->boolean);return vNULL();}
+static Value p_section_cap(int argc,Value* a) {
+    uint32_t id;double plane[4];float rgba[4];ENG_3D_SectionStats stats;
+    if(argc!=3||!exact_uint(a,INT_MAX,&id)||numeric_length(a+1)!=4||numeric_length(a+2)!=4||
+        !float_fields(a+2,0,rgba,4))return vNULL();
+    for(int k=0;k<4;++k)if(!element_number(a+1,(uint32_t)k,plane+k))return vNULL();
+    int cap=eng3d_mesh_section_cap(g_ctx,(int)id,plane,rgba,&stats);
+    return cap?view_numbers((double[]){cap,stats.polygon_vertices,stats.area,stats.perimeter,stats.display_bias},5):vNULL();
+}
 static HajimuPluginFunc functions[] = {
+    {"凸断面蓋作成",p_section_cap,3,3},
     {"メッシュ意味ID設定",p_semantics,4,4},
     {"ビューポート意味選択",p_semantic_pick,3,3},
     {"メッシュ選択索引準備",p_prepare_pick,1,1},

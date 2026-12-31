@@ -225,9 +225,14 @@ typedef struct {
     uint32_t object_id,triangle,face_id;
     double distance,world[3];
 } ENG_3D_CycleHit;
+/* 閉じた凸・2manifoldの表示三角形から切断面を構築。戻り0は未対応・交差なし・不正。
+ * local_plane: >=0側を保持。area/perimeterは生成前のdouble輪郭、meshは微小inside bias付き。 */
+typedef struct { uint32_t polygon_vertices; double area,perimeter,display_bias; } ENG_3D_SectionStats;
+ENG_3D_MeshID eng3d_mesh_section_cap(ENG_3D*,ENG_3D_MeshID,const double local_plane[4],
+                                     const float rgba[4],ENG_3D_SectionStats*);
+bool eng3d_mesh_prepare_pick(ENG_3D*,ENG_3D_MeshID);
 /* GPUで描いた配置の動的三角形候補を、レイに沿って深度順に返す。
  * -1=未評価/不正、overflowは出力capを超えたことを明示、最大256候補。 */
-bool eng3d_mesh_prepare_pick(ENG_3D*,ENG_3D_MeshID);
 int eng3d_view_cycle(ENG_3D*,int x,int y,bool include_backfaces,ENG_3D_CycleHit* hits,uint32_t cap,bool* overflow);
 bool eng3d_view_world(ENG_3D*, int x, int y, double world[3]); /* 最後に描いたdepthを逆投影 */
 bool eng3d_cam_orbit(ENG_3D*, float yaw_deg, float pitch_deg);
