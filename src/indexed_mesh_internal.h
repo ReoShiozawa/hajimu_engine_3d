@@ -1,6 +1,15 @@
 /* eng_3d.c の内部モジュール。検証→GPU転送→CPUコピー更新の順序を守る。 */
 #define DISPLAY_MEMORY_LIMIT (64u * 1024u * 1024u)  /* CPU側。GPU側にも同量必要 */
 
+static void mesh_pick_clear(ENG_3D* ctx,Mesh3D* m) {
+    free(m->pick_nodes);free(m->pick_order);m->pick_nodes=NULL;m->pick_order=NULL;
+    ctx->dynamic_bytes-=m->pick_bytes;m->pick_bytes=0;m->pick_node_count=m->pick_capacity=0;
+}
+static void mesh_semantics_clear(ENG_3D* ctx,Mesh3D* m) {
+    free(m->semantic_faces);free(m->semantic_edges);free(m->semantic_vertices);
+    m->semantic_faces=m->semantic_edges=m->semantic_vertices=NULL;
+    ctx->dynamic_bytes-=m->semantic_bytes;m->semantic_bytes=0;
+}
 static bool display_vertices_valid(const ENG_3D_DisplayVertex* vertices, uint32_t count) {
     if (!vertices || count == 0 || count > ENG_3D_MAX_DYNAMIC_VERTICES) return false;
     for (uint32_t i=0; i<count; ++i) {
@@ -117,7 +126,7 @@ bool eng3d_mesh_update_vertices(ENG_3D* ctx, ENG_3D_MeshID id, uint32_t first,
         if (next<m->bounds.min[k]) m->bounds.min[k]=next;
         if (next>m->bounds.max[k]) m->bounds.max[k]=next;
     }
-    memcpy(m->display_vertices+first,verts,size); ++ctx->geometry_epoch;
+    memcpy(m->display_vertices+first,verts,size); mesh_pick_clear(ctx,m); ++ctx->geometry_epoch;
     if (may_shrink) display_bounds(m);
     return true;
 }
@@ -139,7 +148,7 @@ bool eng3d_mesh_update_triangles(ENG_3D* ctx, ENG_3D_MeshID id, uint32_t first,
     glBindVertexArray(0);
     if (glGetError()!=GL_NO_ERROR) return false;
     m->transfer.uploaded_bytes+=bytes; ++m->transfer.upload_calls;
-    memcpy(m->display_indices+offset,idx,n*sizeof(*idx)); ++ctx->geometry_epoch;
+    memcpy(m->display_indices+offset,idx,n*sizeof(*idx)); mesh_pick_clear(ctx,m); mesh_semantics_clear(ctx,m); ++ctx->geometry_epoch;
     return true;
 }
 

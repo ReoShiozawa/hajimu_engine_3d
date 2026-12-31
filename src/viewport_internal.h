@@ -553,7 +553,19 @@ static bool feature_project(const ViewportTarget* t,const ENG_3D_ViewInstance* v
     screen[0]=(q[0]/q[3]+1)*t->width*.5;screen[1]=(1-q[1]/q[3])*t->height*.5;
     return isfinite(screen[0])&&isfinite(screen[1]);
 }
-bool eng3d_view_feature(ENG_3D* ctx,int x,int y,double tol,ENG_3D_ViewFeature* feature) {
+/* 候補点の投影場所に明らかな手前の面があるなら除外する。ラスタ化された
+ * 境界や深度精度のため候補であり、正確なCAD幾何参照を保証しない。 */
+static bool feature_visible_at(ENG_3D* ctx,const double world[3],const double screen[2]) {
+    ViewportTarget* t=&ctx->viewport;
+    if(!(screen[0]>=0&&screen[0]<t->width&&screen[1]>=0&&screen[1]<t->height))return false;
+    ENG_3D_ViewPick pixel;
+    if(!eng3d_view_pick(ctx,(int)screen[0],(int)screen[1],&pixel))return false;
+    if(!pixel.object_id)return true;
+    double depth=t->vp[2]*world[0]+t->vp[6]*world[1]+t->vp[10]*world[2]+t->vp[14];
+    double w=t->vp[3]*world[0]+t->vp[7]*world[1]+t->vp[11]*world[2]+t->vp[15];
+    return w>0 && (depth/w+1)*.5<=pixel.depth+.002;
+}
+static bool view_feature_impl(ENG_3D* ctx,int x,int y,double tol,bool semantic,ENG_3D_ViewFeature* feature) {
     ENG_3D_ViewPick hit;
     if(!feature || !(tol>=0&&tol<=64) || !eng3d_view_pick(ctx,x,y,&hit) || !hit.object_id)return false;
     ViewportTarget* t=&ctx->viewport;
@@ -561,7 +573,8 @@ bool eng3d_view_feature(ENG_3D* ctx,int x,int y,double tol,ENG_3D_ViewFeature* f
     const ENG_3D_ViewInstance* v=NULL;
     for(uint32_t i=0;i<t->last_count;++i)if(t->last[i].object_id==hit.object_id){v=t->last+i;break;}
     Mesh3D* m=v?find_mesh(ctx,v->mesh_id):NULL;
-    if(!m||!m->display_vertices||hit.triangle>=(uint32_t)m->index_count/3)return false;
+    if(!m||!m->display_vertices||hit.triangle>=(uint32_t)m->index_count/3||
+        (semantic&&!m->semantic_faces))return false;
     double w[3][3],s[3][2];bool valid[3];
     for(int k=0;k<3;++k)
         valid[k]=feature_project(t,v,m->display_vertices[m->display_indices[hit.triangle*3+k]].pos,w[k],s[k]);
@@ -569,12 +582,12 @@ bool eng3d_view_feature(ENG_3D* ctx,int x,int y,double tol,ENG_3D_ViewFeature* f
     if(!eng3d_view_world(ctx,x,y,out.world))return false;
     double dist=tol+1;
     /* 頂点優先。可視面上のマウス中心からの画素距離を使う。 */
-    for(int k=0;k<3;++k)if(valid[k]) {
+    for(int k=0;k<3;++k)if(valid[k]&&(!semantic||m->semantic_vertices[m->display_indices[hit.triangle*3+k]])) {
         double d=hypot(s[k][0]-x-.5,s[k][1]-y-.5);
-        if(d<=tol&&d<dist){dist=d;out.kind=2;out.vertex_a=out.vertex_b=(unsigned)k;memcpy(out.world,w[k],sizeof(out.world));}
+        if(d<=tol&&d<dist&&feature_visible_at(ctx,w[k],s[k])){dist=d;out.kind=2;out.vertex_a=out.vertex_b=(unsigned)k;memcpy(out.world,w[k],sizeof(out.world));}
     }
     if(!out.kind)for(int a=0;a<3;++a) {
-        int b=(a+1)%3;if(!valid[a]||!valid[b])continue;
+        int b=(a+1)%3;if(!valid[a]||!valid[b]||(semantic&&!m->semantic_edges[hit.triangle*3+a]))continue;
         double dx=s[b][0]-s[a][0],dy=s[b][1]-s[a][1],sq=dx*dx+dy*dy;
         if(sq<1e-12)continue;
         double k=CLAMP(((x+.5-s[a][0])*dx+(y+.5-s[a][1])*dy)/sq,0.,1.);
@@ -585,9 +598,14 @@ bool eng3d_view_feature(ENG_3D* ctx,int x,int y,double tol,ENG_3D_ViewFeature* f
             double bw=t->vp[3]*w[b][0]+t->vp[7]*w[b][1]+t->vp[11]*w[b][2]+t->vp[15];
             double denom=(1-k)*bw+k*aw; if(!(denom>0))continue;
             double edge=k*aw/denom;
-            for(int c=0;c<3;++c)out.world[c]=w[a][c]+edge*(w[b][c]-w[a][c]);
-            dist=d;out.kind=1;out.vertex_a=(unsigned)a;out.vertex_b=(unsigned)b;
+            double candidate[3];for(int c=0;c<3;++c)candidate[c]=w[a][c]+edge*(w[b][c]-w[a][c]);
+            if(!feature_visible_at(ctx,candidate,(double[]){s[a][0]+k*dx,s[a][1]+k*dy}))continue;
+            memcpy(out.world,candidate,sizeof(candidate));dist=d;out.kind=1;out.vertex_a=(unsigned)a;out.vertex_b=(unsigned)b;
         }
     }
     out.pixel_distance=out.kind?dist:0;*feature=out;return true;
+}
+
+bool eng3d_view_feature(ENG_3D* ctx,int x,int y,double tol,ENG_3D_ViewFeature* feature) {
+    return view_feature_impl(ctx,x,y,tol,false,feature);
 }

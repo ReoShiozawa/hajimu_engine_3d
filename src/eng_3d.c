@@ -167,12 +167,23 @@ static ENG_3D_AABB aabb_transform_internal(ENG_3D_AABB aabb,
 /* ══════════════════════════════════════════════════════
  * 内部構造体
  * ══════════════════════════════════════════════════════*/
+typedef struct {
+    float min[3],max[3];
+    uint32_t first,count,left,right; /* count>0: leaf; 他はchild indices */
+} PickBVHNode;
 typedef struct { float p[3], n[3], uv[2], t[3]; } Vertex3D; /* pos/normal/uv/tangent */
 
 typedef struct {
     unsigned int vao, vbo, ebo;
     ENG_3D_DisplayVertex *display_vertices; /* 動的メッシュだけが所有 */
     uint32_t *display_indices;
+    uint32_t* semantic_faces;
+    uint32_t* semantic_edges;
+    uint32_t* semantic_vertices;
+    PickBVHNode* pick_nodes;
+    uint32_t* pick_order;
+    uint32_t pick_node_count,pick_capacity;
+    size_t pick_bytes,semantic_bytes;
     ENG_3D_MeshTransfer transfer;
     GLuint surface_vbo;
     ENG_3D_SurfaceGroup* groups;
@@ -1021,6 +1032,7 @@ void eng3d_mesh_destroy(ENG_3D* ctx, ENG_3D_MeshID id){
     }
     ctx->dynamic_bytes -= sizeof(ENG_3D_SurfaceGroup)*m->group_count;
     free(m->groups);
+    mesh_pick_clear(ctx,m);mesh_semantics_clear(ctx,m);
     ++ctx->mesh_generations[m-ctx->meshes]; ++ctx->geometry_epoch;
     glDeleteVertexArrays(1,&m->vao);
     glDeleteBuffers(1,&m->vbo);
@@ -1328,6 +1340,7 @@ void eng3d_destroy(ENG_3D* ctx){
         /* 失われたcontextのGL名で他contextの資源を削除しない。CPU所有分は解放。 */
         for(int i=0;i<ENG_3D_MAX_MESHES;++i) {
             free(ctx->meshes[i].display_vertices);free(ctx->meshes[i].display_indices);free(ctx->meshes[i].groups);
+            mesh_pick_clear(ctx,&ctx->meshes[i]);mesh_semantics_clear(ctx,&ctx->meshes[i]);
         }
         free(ctx->viewport.last);
     }
@@ -1581,6 +1594,7 @@ static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
 
 #include "viewport_internal.h"
 #include "navigation_internal.h"
+#include "semantic_pick_internal.h"
 
 /* ══════════════════════════════════════════════════════
  * 描画 パブリック API

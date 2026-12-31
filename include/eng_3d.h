@@ -212,6 +212,23 @@ typedef struct {
 } ENG_3D_ViewFeature;
 /* ピクセルの可視三角形から辺/頂点候補を得る。厳密BRepではない。 */
 bool eng3d_view_feature(ENG_3D*,int x,int y,double tolerance_px,ENG_3D_ViewFeature*);
+/* CAD/文書の外部ID（0=紐付けなし）。面/稜線は表示三角形ごとの対応表。
+ * indexを更新した時は全対応を無効化。新しい対応表を再設定する。 */
+bool eng3d_mesh_semantics(ENG_3D*,ENG_3D_MeshID,const uint32_t* face_ids,uint32_t faces,
+                           const uint32_t* edge_ids,uint32_t edges,const uint32_t* vertex_ids,uint32_t vertices);
+typedef struct {
+    ENG_3D_ViewFeature display;
+    uint32_t face_id,feature_id;
+} ENG_3D_SemanticPick;
+bool eng3d_view_semantic_pick(ENG_3D*,int x,int y,double tolerance_px,ENG_3D_SemanticPick*);
+typedef struct {
+    uint32_t object_id,triangle,face_id;
+    double distance,world[3];
+} ENG_3D_CycleHit;
+/* GPUで描いた配置の動的三角形候補を、レイに沿って深度順に返す。
+ * -1=未評価/不正、overflowは出力capを超えたことを明示、最大256候補。 */
+bool eng3d_mesh_prepare_pick(ENG_3D*,ENG_3D_MeshID);
+int eng3d_view_cycle(ENG_3D*,int x,int y,bool include_backfaces,ENG_3D_CycleHit* hits,uint32_t cap,bool* overflow);
 bool eng3d_view_world(ENG_3D*, int x, int y, double world[3]); /* 最後に描いたdepthを逆投影 */
 bool eng3d_cam_orbit(ENG_3D*, float yaw_deg, float pitch_deg);
 bool eng3d_cam_pan_px(ENG_3D*, int viewport_height, float dx, float dy);
