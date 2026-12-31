@@ -311,6 +311,10 @@ make install  # → ~/.hajimu/plugins/engine_3d/
 | `3Dカメラ向き(tx, ty, tz)` | 3×float | 注視点のみ設定 |
 | `3D視野設定(fov, near, far)` | 3×float | FOV(度)・クリップ距離 |
 
+### [systemネイティブ共有bufferからのメッシュ転送](docs/system-buffer.md)
+
+systemの型付きread leaseを経由して、頂点/UV/接線/indexを検証し直接GPUへ転送できます。
+
 ### [独立ビューポート・部品配置・PNG・可視面選択](docs/viewport.md)
 
 同じメッシュの多数配置をGPUで描き分け、配置/面ID、深度、画像、ポインタ操作を取得します。開発用のAPIと確認方法は上のリンクを参照してください。
