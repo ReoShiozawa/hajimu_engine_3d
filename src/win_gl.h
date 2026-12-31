@@ -10,6 +10,38 @@
 #ifdef _WIN32
 
 /* ── 関数ポインタ extern 宣言 ──────────────────────────*/
+extern PFNGLBLENDFUNCSEPARATEPROC pfn_glBlendFuncSeparate;
+extern PFNGLBLENDEQUATIONSEPARATEPROC pfn_glBlendEquationSeparate;
+#define glBlendFuncSeparate pfn_glBlendFuncSeparate
+#define glBlendEquationSeparate pfn_glBlendEquationSeparate
+extern PFNGLDISABLEVERTEXATTRIBARRAYPROC pfn_glDisableVertexAttribArray;
+#define glDisableVertexAttribArray pfn_glDisableVertexAttribArray
+extern PFNGLCHECKFRAMEBUFFERSTATUSPROC pfn_glCheckFramebufferStatus;
+#define glCheckFramebufferStatus pfn_glCheckFramebufferStatus
+extern PFNGLDRAWBUFFERSPROC pfn_glDrawBuffers;
+extern PFNGLDRAWELEMENTSINSTANCEDPROC pfn_glDrawElementsInstanced;
+extern PFNGLCLEARBUFFERFVPROC pfn_glClearBufferfv;
+extern PFNGLCLEARBUFFERUIVPROC pfn_glClearBufferuiv;
+extern PFNGLCLEARBUFFERFIPROC pfn_glClearBufferfi;
+extern PFNGLGETBOOLEANI_VPROC pfn_glGetBooleani_v;
+extern PFNGLISENABLEDIPROC pfn_glIsEnabledi;
+extern PFNGLENABLEIPROC pfn_glEnablei;
+extern PFNGLDISABLEIPROC pfn_glDisablei;
+extern PFNGLCOLORMASKIPROC pfn_glColorMaski;
+extern PFNGLBINDSAMPLERPROC pfn_glBindSampler;
+#define glGetBooleani_v pfn_glGetBooleani_v
+#define glIsEnabledi pfn_glIsEnabledi
+#define glEnablei pfn_glEnablei
+#define glDisablei pfn_glDisablei
+#define glColorMaski pfn_glColorMaski
+#define glBindSampler pfn_glBindSampler
+extern PFNGLGETVERTEXATTRIBIVPROC pfn_glGetVertexAttribiv;
+#define glDrawBuffers pfn_glDrawBuffers
+#define glDrawElementsInstanced pfn_glDrawElementsInstanced
+#define glClearBufferfv pfn_glClearBufferfv
+#define glClearBufferuiv pfn_glClearBufferuiv
+#define glClearBufferfi pfn_glClearBufferfi
+#define glGetVertexAttribiv pfn_glGetVertexAttribiv
 extern PFNGLACTIVETEXTUREPROC             pfn_glActiveTexture;
 extern PFNGLATTACHSHADERPROC              pfn_glAttachShader;
 extern PFNGLBINDBUFFERPROC                pfn_glBindBuffer;

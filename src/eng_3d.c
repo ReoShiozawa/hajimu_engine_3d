@@ -109,9 +109,11 @@ static void m4_lookat(mat4 m, const vec3 eye, const vec3 at, const vec3 up_hint)
 }
 
 static void m4_normal(float nm[9], const mat4 m) {
-    nm[0]=m[0]; nm[1]=m[1]; nm[2]=m[2];
-    nm[3]=m[4]; nm[4]=m[5]; nm[5]=m[6];
-    nm[6]=m[8]; nm[7]=m[9]; nm[8]=m[10];
+    vec3 a={m[0],m[1],m[2]}, b={m[4],m[5],m[6]}, c={m[8],m[9],m[10]}, bc,ca,ab;
+    v3_cross(bc,b,c); v3_cross(ca,c,a); v3_cross(ab,a,b);
+    float det=v3_dot(a,bc);
+    if (!isfinite(det) || fabsf(det)<1e-20f) { memset(nm,0,9*sizeof(float)); nm[0]=nm[4]=nm[8]=1; return; }
+    for (int k=0;k<3;++k) { nm[k]=bc[k]/det; nm[3+k]=ca[k]/det; nm[6+k]=ab[k]/det; }
 }
 
 static void m4_trs(mat4 out,
@@ -171,6 +173,9 @@ typedef struct {
     ENG_3D_DisplayVertex *display_vertices; /* 動的メッシュだけが所有 */
     uint32_t *display_indices;
     ENG_3D_MeshTransfer transfer;
+    GLuint surface_vbo;
+    ENG_3D_SurfaceGroup* groups;
+    uint32_t group_count;
     int          index_count, vertex_count;
     float        color[4];
     float        emissive[3]; float emissive_int;
@@ -233,6 +238,18 @@ typedef struct {
     float   cur_pos[3], cur_rot[3], cur_scale[3];
 } Anim3D;
 
+typedef struct {
+    GLuint fbo, color, ids, depth, program, instances, blank;
+    int width,height;
+    ENG_3D_ViewInstance* last;
+    uint32_t last_count;
+    double inverse_vp[16];
+    mat4 vp;
+    ENG_3D_ViewOptions options;
+    uint64_t geometry_epoch;
+    bool valid;
+} ViewportTarget;
+
 struct ENG_3D {
     SDL_Window*   window;
     SDL_GLContext gl_ctx;
@@ -283,6 +300,8 @@ struct ENG_3D {
     /* メッシュ / テクスチャ */
     uint32_t mesh_generations[ENG_3D_MAX_MESHES];
     size_t dynamic_bytes;
+    uint64_t geometry_epoch;
+    ViewportTarget viewport;
     Mesh3D       meshes  [ENG_3D_MAX_MESHES];
     unsigned int textures[ENG_3D_MAX_TEXTURES];
     bool         tex_used[ENG_3D_MAX_TEXTURES];
@@ -982,7 +1001,13 @@ void eng3d_mesh_destroy(ENG_3D* ctx, ENG_3D_MeshID id){
         free(m->display_vertices);
         free(m->display_indices);
     }
-    ++ctx->mesh_generations[m-ctx->meshes];
+    if (m->surface_vbo) {
+        ctx->dynamic_bytes -= sizeof(ENG_3D_SurfaceVertex)*(size_t)m->vertex_count;
+        glDeleteBuffers(1,&m->surface_vbo);
+    }
+    ctx->dynamic_bytes -= sizeof(ENG_3D_SurfaceGroup)*m->group_count;
+    free(m->groups);
+    ++ctx->mesh_generations[m-ctx->meshes]; ++ctx->geometry_epoch;
     glDeleteVertexArrays(1,&m->vao);
     glDeleteBuffers(1,&m->vbo);
     glDeleteBuffers(1,&m->ebo);
@@ -1031,6 +1056,18 @@ ENG_3D_TexID eng3d_tex_load(ENG_3D* ctx, const char* path){
 
 void eng3d_tex_destroy(ENG_3D* ctx, ENG_3D_TexID id){
     if(id<1||id>ENG_3D_MAX_TEXTURES||!ctx->tex_used[id-1]) return;
+    /* 貼り付け先は画素を所有しない。破棄後、再利用されたテクスチャを誤表示させない。 */
+    for (int i=0;i<ENG_3D_MAX_MESHES;++i) {
+        Mesh3D* m=&ctx->meshes[i];
+        if (m->tex_id==id) m->tex_id=0;
+        if (m->normal_map_id==id) m->normal_map_id=0;
+        for (uint32_t j=0;j<m->group_count;++j) {
+            if (m->groups[j].albedo==id) m->groups[j].albedo=0;
+            if (m->groups[j].normal_map==id) m->groups[j].normal_map=0;
+        }
+    }
+    for (int i=0;i<ENG_3D_MAX_EMITTERS;++i)
+        if (ctx->emitters[i].tex_id==id) ctx->emitters[i].tex_id=0;
     glDeleteTextures(1,&ctx->textures[id-1]);
     ctx->tex_used[id-1]=false;
     ctx->textures[id-1]=0;
@@ -1214,6 +1251,7 @@ ENG_3D* eng3d_create(const char* title,int w,int h){
 }
 
 void eng3d_destroy(ENG_3D* ctx){
+    if (ctx) eng3d_view_release(ctx);
     if(!ctx) return;
     for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(ctx->meshes[i].used) eng3d_mesh_destroy(ctx,mesh_id_for(ctx,i));
     for(int i=0;i<ENG_3D_MAX_TEXTURES;i++) if(ctx->tex_used[i]) eng3d_tex_destroy(ctx,i+1);
@@ -1467,6 +1505,9 @@ static void draw_mesh_internal(ENG_3D* ctx,unsigned int prog,
     if(m->wireframe) glPolygonMode(GL_FRONT_AND_BACK,GL_FILL);
     if(m->transparent) glDepthMask(GL_TRUE);
 }
+
+#include "viewport_internal.h"
+#include "navigation_internal.h"
 
 /* ══════════════════════════════════════════════════════
  * 描画 パブリック API

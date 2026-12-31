@@ -11,6 +11,7 @@
 #pragma once
 #include <stdbool.h>
 #include <stdint.h>
+#include <stddef.h>
 
 #ifdef __cplusplus
 extern "C" {
@@ -156,6 +157,69 @@ void           eng3d_mesh_destroy(ENG_3D* ctx, ENG_3D_MeshID id);
 int            eng3d_mesh_vertex_count(ENG_3D* ctx, ENG_3D_MeshID id);
 ENG_3D_AABB    eng3d_mesh_bounds(ENG_3D* ctx, ENG_3D_MeshID id);
 
+/* 表示用UV・接線と、三角形範囲に対応する材質。範囲は全三角形を順に覆うこと。 */
+typedef struct { float uv[2], tangent[4]; } ENG_3D_SurfaceVertex;
+typedef struct {
+    uint32_t first_triangle, count;
+    float rgba[4], metallic, roughness, emissive[3];
+    ENG_3D_TexID albedo, normal_map;
+} ENG_3D_SurfaceGroup;
+/* 初回のUV/接線登録は全頂点を指定。以後、任意の部分範囲のみ更新できる。 */
+bool eng3d_mesh_surface(ENG_3D*, ENG_3D_MeshID, uint32_t first,
+                        const ENG_3D_SurfaceVertex*, uint32_t count);
+bool eng3d_mesh_materials(ENG_3D*, ENG_3D_MeshID, const ENG_3D_SurfaceGroup*, uint32_t count);
+
+/* ══════════════════════════════════════════════════════
+ * 独立オフスクリーンビューポート
+ * ══════════════════════════════════════════════════════*/
+#define ENG_3D_VIEW_LIMIT 4096
+#define ENG_3D_VIEW_MAX_PIXELS 4194304
+typedef struct {
+    /* 列優先のアフィン行列。右手系。object_id: 1..16777215、0は背景予約。 */
+    float model[16], tint[4];
+    uint32_t object_id;
+    ENG_3D_MeshID mesh_id;
+} ENG_3D_ViewInstance;
+typedef struct {
+    float background[4], clip_plane[4]; /* world側の dot(plane,(x,y,z,1)) >= 0 を残す */
+    bool clip_enabled, backface_cull;
+    int mode; /* 0=照明付き、1=平坦色、2=ワイヤーフレーム、3=X線風、4=可視稜線（表示三角形） */
+} ENG_3D_ViewOptions;
+typedef struct {
+    uint32_t object_id, triangle; /* triangleは0始まり。有効なobject_idがなければ0 */
+    float depth;                 /* window depth [0,1]、背景1 */
+} ENG_3D_ViewPick;
+typedef struct {
+    uint32_t visible_instances, draw_calls;
+    uint64_t instance_upload_bytes; /* 今回フレームの配置buffer転送量 */
+    uint64_t target_bytes;          /* RGBA8+RG32UI+depth24/stencil相当の論理サイズ */
+} ENG_3D_ViewStats;
+bool eng3d_view_render(ENG_3D*, int width, int height, const ENG_3D_ViewOptions*,
+                        const ENG_3D_ViewInstance*, uint32_t count, ENG_3D_ViewStats*);
+bool eng3d_view_pick(ENG_3D*, int x, int y, ENG_3D_ViewPick*);
+bool eng3d_view_rgba(ENG_3D*, int x, int y, int width, int height, uint8_t*, size_t bytes);
+bool eng3d_view_save_png(ENG_3D*, const char* path); /* 新規ファイルのみ。背景alphaを維持 */
+void eng3d_view_release(ENG_3D*);
+/* 矩形内の表示済み配置IDを昇順で返す。失敗=-1、背景は除外。 */
+int eng3d_view_objects(ENG_3D*,int x,int y,int w,int h,uint32_t* ids,uint32_t capacity);
+typedef struct {
+    uint32_t object_id,triangle;
+    unsigned kind,vertex_a,vertex_b; /* kind: 0=face, 1=edge, 2=vertex。vertexは三角形内の番号 */
+    double pixel_distance,world[3];
+} ENG_3D_ViewFeature;
+/* ピクセルの可視三角形から辺/頂点候補を得る。厳密BRepではない。 */
+bool eng3d_view_feature(ENG_3D*,int x,int y,double tolerance_px,ENG_3D_ViewFeature*);
+bool eng3d_view_world(ENG_3D*, int x, int y, double world[3]); /* 最後に描いたdepthを逆投影 */
+bool eng3d_cam_orbit(ENG_3D*, float yaw_deg, float pitch_deg);
+bool eng3d_cam_pan_px(ENG_3D*, int viewport_height, float dx, float dy);
+bool eng3d_cam_zoom_at(ENG_3D*, int w, int h, float x, float y, float factor);
+bool eng3d_cam_fit(ENG_3D*, ENG_3D_AABB, float aspect, float margin);
+bool eng3d_cam_standard(ENG_3D*, int view); /* ±Z,±X,±Y,斜視:0..6 */
+/* 軸拘束・面拘束のドラッグ差分（レイはworld座標）。判定・履歴は呼出側が管理。 */
+bool eng3d_drag_axis(const float pivot[3], const float axis[3], const float ray_origin[3],
+                     const float ray_dir[3], double* parameter);
+bool eng3d_drag_plane(const float pivot[3], const float normal[3], const float ray_origin[3],
+                      const float ray_dir[3], double position[3]);
 /* ══════════════════════════════════════════════════════
  * テクスチャ
  * ══════════════════════════════════════════════════════*/
