@@ -65,7 +65,7 @@ target_compile_options(engine_3d PRIVATE
 option(ENGINE_GL_TESTS "Build SDL/OpenGL regression tests (display required)" OFF)
 if(ENGINE_GL_TESTS AND UNIX)
     enable_testing()
-    foreach(test_name scene_hierarchy indexed_mesh viewport context semantic_pick section_cap)
+    foreach(test_name scene_hierarchy indexed_mesh viewport context semantic_pick section_cap multiview)
         add_executable(${test_name} tests/test_${test_name}.c)
         if(test_name STREQUAL "context")
             target_compile_definitions(${test_name} PRIVATE ENGINE_CONTEXT_3D)

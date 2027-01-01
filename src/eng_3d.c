@@ -37,6 +37,7 @@
 #include <math.h>
 #include <float.h>
 #include <limits.h>
+#include <stdatomic.h>
 
 /* ══════════════════════════════════════════════════════
  * 定数 / マクロ
@@ -259,8 +260,15 @@ typedef struct {
     mat4 vp;
     ENG_3D_ViewOptions options;
     uint64_t geometry_epoch;
+    uint32_t frame;
     bool valid;
 } ViewportTarget;
+
+typedef struct {
+    uint32_t id;
+    ViewportTarget target;
+    ENG_3D_ViewCamera camera;
+} ViewSlot;
 
 struct ENG_3D {
     SDL_Window*   window;
@@ -316,7 +324,8 @@ struct ENG_3D {
     uint32_t mesh_generations[ENG_3D_MAX_MESHES];
     size_t dynamic_bytes;
     uint64_t geometry_epoch;
-    ViewportTarget viewport;
+    ViewSlot views[ENG_3D_VIEW_SLOTS];
+    uint32_t active_view;
     Mesh3D       meshes  [ENG_3D_MAX_MESHES];
     unsigned int textures[ENG_3D_MAX_TEXTURES];
     bool         tex_used[ENG_3D_MAX_TEXTURES];
@@ -344,6 +353,10 @@ struct ENG_3D {
     bool     quit;
 };
 
+static ViewportTarget* active_target(ENG_3D* ctx) {
+    return &ctx->views[ctx->active_view].target;
+}
+static void view_free_target(ViewportTarget* target);
 static bool eng3d_context_active(ENG_3D* ctx) {
     if(!ctx||SDL_GL_GetCurrentContext()!=ctx->gl_ctx)return false;
 #ifdef __APPLE__
@@ -1321,7 +1334,7 @@ void eng3d_destroy(ENG_3D* ctx){
 #endif
     if(previous==ctx->gl_ctx)previous=NULL;
     if(eng3d_make_current(ctx)) {
-        eng3d_view_release(ctx);
+        for (unsigned i=0; i<ENG_3D_VIEW_SLOTS; ++i) view_free_target(&ctx->views[i].target);
         for(int i=0;i<ENG_3D_MAX_MESHES;i++) if(ctx->meshes[i].used) eng3d_mesh_destroy(ctx,mesh_id_for(ctx,i));
         for(int i=0;i<ENG_3D_MAX_TEXTURES;i++) if(ctx->tex_used[i]) eng3d_tex_destroy(ctx,i+1);
         for(int i=0;i<ENG_3D_MAX_EMITTERS;i++) if(ctx->emitters[i].used) eng3d_emitter_destroy(ctx,i+1);
@@ -1342,7 +1355,7 @@ void eng3d_destroy(ENG_3D* ctx){
             free(ctx->meshes[i].display_vertices);free(ctx->meshes[i].display_indices);free(ctx->meshes[i].groups);
             mesh_pick_clear(ctx,&ctx->meshes[i]);mesh_semantics_clear(ctx,&ctx->meshes[i]);
         }
-        free(ctx->viewport.last);
+        for (unsigned i=0; i<ENG_3D_VIEW_SLOTS; ++i) free(ctx->views[i].target.last);
     }
     SDL_GL_DeleteContext(ctx->gl_ctx); SDL_DestroyWindow(ctx->window);
     if(previous)SDL_GL_MakeCurrent(previous_window,previous);

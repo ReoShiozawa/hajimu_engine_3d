@@ -159,3 +159,40 @@ static Value p_drag_constraint(int argc,Value* a) {
     if(a->boolean) return eng3d_drag_axis(p,axis,o,d,result)?vN(result[0]):vNULL();
     return eng3d_drag_plane(p,axis,o,d,result)?view_numbers(result,3):vNULL();
 }
+
+/* 別々の表示面に同一のメッシュを割り当てる。描画世代は数値で正確に受け渡せる。 */
+static Value p_view_create(int argc,Value* a) {
+    (void)argc; (void)a; uint32_t id=eng3d_view_create(g_ctx);
+    return id?vN(id):vNULL();
+}
+static Value p_view_select(int argc,Value* a) {
+    uint32_t id; return vB(argc==1&&exact_uint(a,UINT32_MAX,&id)&&eng3d_view_select(g_ctx,id));
+}
+static Value p_view_close(int argc,Value* a) {
+    uint32_t id; return vB(argc==1&&exact_uint(a,UINT32_MAX,&id)&&eng3d_view_close(g_ctx,id));
+}
+static Value p_view_active(int argc,Value* a) {
+    (void)argc; (void)a; return g_ctx?vN(eng3d_view_active(g_ctx)):vNULL();
+}
+static Value p_view_camera(int argc,Value* a) {
+    (void)argc; (void)a; ENG_3D_ViewCamera c;
+    if(!eng3d_view_camera_get(g_ctx,&c)) return vNULL();
+    return view_numbers((double[]){c.eye[0],c.eye[1],c.eye[2],c.target[0],c.target[1],c.target[2],
+                                    c.fov,c.near_z,c.far_z,c.ortho_height},10);
+}
+static Value p_view_camera_restore(int argc,Value* a) {
+    ENG_3D_ViewCamera c;
+    if(argc!=1||view_numeric_length(a)!=10||!float_fields(a,0,c.eye,3)||!float_fields(a,3,c.target,3)||
+       !element_float(a,6,&c.fov)||!element_float(a,7,&c.near_z)||
+       !element_float(a,8,&c.far_z)||!element_float(a,9,&c.ortho_height)) return vB(false);
+    return vB(eng3d_view_camera_restore(g_ctx,&c));
+}
+static Value p_view_snapshot(int argc,Value* a) {
+    (void)argc; (void)a; uint32_t frame=eng3d_view_snapshot(g_ctx); return frame?vN(frame):vNULL();
+}
+static Value p_view_pick_frame(int argc,Value* a) {
+    uint32_t frame,x,y; ENG_3D_ViewPick p;
+    if(argc!=3||!exact_uint(a,UINT32_MAX,&frame)||!exact_uint(a+1,4095,&x)||!exact_uint(a+2,4095,&y)||
+       !eng3d_view_pick_frame(g_ctx,frame,(int)x,(int)y,&p)) return vNULL();
+    return view_numbers((double[]){p.object_id,p.object_id?(double)p.triangle:-1,p.depth},3);
+}

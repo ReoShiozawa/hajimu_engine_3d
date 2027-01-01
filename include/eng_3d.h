@@ -176,6 +176,7 @@ bool eng3d_mesh_materials(ENG_3D*, ENG_3D_MeshID, const ENG_3D_SurfaceGroup*, ui
  * 独立オフスクリーンビューポート
  * ══════════════════════════════════════════════════════*/
 #define ENG_3D_VIEW_LIMIT 4096
+#define ENG_3D_VIEW_SLOTS 8 /* defaultを含む。全スロットの画素数合計はMAX_PIXELS以下 */
 #define ENG_3D_VIEW_MAX_PIXELS 4194304
 typedef struct {
     /* 列優先のアフィン行列。右手系。object_id: 1..16777215、0は背景予約。 */
@@ -203,6 +204,17 @@ bool eng3d_view_pick(ENG_3D*, int x, int y, ENG_3D_ViewPick*);
 bool eng3d_view_rgba(ENG_3D*, int x, int y, int width, int height, uint8_t*, size_t bytes);
 bool eng3d_view_save_png(ENG_3D*, const char* path); /* 新規ファイルのみ。背景alphaを維持 */
 void eng3d_view_release(ENG_3D*);
+/* 同じGL contextのメッシュを共有する独立表示面。0は既定ビュー、作成失敗も0。
+ * 取得済みIDは閉じた後に再使用しない。既存のview API/カメラ操作は選択中のビューに作用。 */
+uint32_t eng3d_view_create(ENG_3D*);
+bool eng3d_view_select(ENG_3D*, uint32_t id);
+bool eng3d_view_close(ENG_3D*, uint32_t id);
+uint32_t eng3d_view_active(ENG_3D*);
+typedef struct { float eye[3], target[3], fov, near_z, far_z, ortho_height; } ENG_3D_ViewCamera;
+bool eng3d_view_camera_get(ENG_3D*, ENG_3D_ViewCamera*);
+bool eng3d_view_camera_restore(ENG_3D*, const ENG_3D_ViewCamera*);
+uint32_t eng3d_view_snapshot(ENG_3D*); /* 0=未描画/幾何変更済み */
+bool eng3d_view_pick_frame(ENG_3D*, uint32_t frame, int x, int y, ENG_3D_ViewPick*);
 /* 矩形内の表示済み配置IDを昇順で返す。失敗=-1、背景は除外。 */
 int eng3d_view_objects(ENG_3D*,int x,int y,int w,int h,uint32_t* ids,uint32_t capacity);
 typedef struct {
@@ -221,6 +233,7 @@ typedef struct {
     uint32_t face_id,feature_id;
 } ENG_3D_SemanticPick;
 bool eng3d_view_semantic_pick(ENG_3D*,int x,int y,double tolerance_px,ENG_3D_SemanticPick*);
+bool eng3d_view_semantic_pick_frame(ENG_3D*,uint32_t frame,int x,int y,double tolerance_px,ENG_3D_SemanticPick*);
 typedef struct {
     uint32_t object_id,triangle,face_id;
     double distance,world[3];

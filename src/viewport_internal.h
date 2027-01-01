@@ -158,11 +158,93 @@ static void view_delete_images(ViewportTarget* t) {
     glDeleteTextures(1,&t->ids); glDeleteRenderbuffers(1,&t->depth);
     t->fbo=t->color=t->ids=t->depth=0; t->width=t->height=0; t->valid=false;
 }
-void eng3d_view_release(ENG_3D* ctx) {
-    if (!view_context(ctx)) return;
-    ViewportTarget* t=&ctx->viewport;
-    view_delete_images(t); glDeleteProgram(t->program); glDeleteBuffers(1,&t->instances); glDeleteTextures(1,&t->blank);
+static void view_free_target(ViewportTarget* t) {
+    view_delete_images(t);
+    glDeleteProgram(t->program); glDeleteBuffers(1,&t->instances); glDeleteTextures(1,&t->blank);
     free(t->last); memset(t,0,sizeof(*t));
+}
+void eng3d_view_release(ENG_3D* ctx) {
+    if (view_context(ctx)) view_free_target(active_target(ctx));
+}
+/* ビューIDと描画世代の再使用を防ぐ。32bitなので言語側のdoubleでも正確。 */
+static uint32_t view_ticket(void) {
+    static _Atomic uint32_t next=1;
+    uint32_t n=atomic_load_explicit(&next,memory_order_relaxed);
+    while (n!=UINT32_MAX) {
+        if (atomic_compare_exchange_weak_explicit(&next,&n,n+1,memory_order_relaxed,memory_order_relaxed))
+            return n;
+    }
+    return 0;
+}
+static void view_camera_read(ENG_3D* ctx, ENG_3D_ViewCamera* c) {
+    memcpy(c->eye,ctx->cam_pos,sizeof(c->eye));
+    memcpy(c->target,ctx->cam_target,sizeof(c->target));
+    c->fov=ctx->fov; c->near_z=ctx->near_z; c->far_z=ctx->far_z; c->ortho_height=ctx->ortho_height;
+}
+static void view_camera_write(ENG_3D* ctx, const ENG_3D_ViewCamera* c) {
+    memcpy(ctx->cam_pos,c->eye,sizeof(c->eye));
+    memcpy(ctx->cam_target,c->target,sizeof(c->target));
+    ctx->fov=c->fov; ctx->near_z=c->near_z; ctx->far_z=c->far_z; ctx->ortho_height=c->ortho_height;
+}
+bool eng3d_view_camera_get(ENG_3D* ctx, ENG_3D_ViewCamera* out) {
+    if (!view_context(ctx) || !out) return false;
+    view_camera_read(ctx,out); return true;
+}
+bool eng3d_view_camera_restore(ENG_3D* ctx, const ENG_3D_ViewCamera* c) {
+    if (!view_context(ctx) || !c ||
+        !finite_range(c->eye,3,-1e9f,1e9f) || !finite_range(c->target,3,-1e9f,1e9f) ||
+        !(c->fov>0&&c->fov<179) || !(c->near_z>0&&c->far_z>c->near_z&&c->far_z<=1e12f) ||
+        !(c->ortho_height==0 || (c->ortho_height>=1e-8f&&c->ortho_height<=1e9f))) return false;
+    double distance=0;
+    for (int k=0;k<3;++k) {double d=(double)c->eye[k]-c->target[k];distance+=d*d;}
+    if (!(distance>=1e-12)) return false;
+    view_camera_write(ctx,c); return true;
+}
+static int view_slot(ENG_3D* ctx,uint32_t id) {
+    if (!id) return 0;
+    for (int i=1;i<ENG_3D_VIEW_SLOTS;++i) if (ctx->views[i].id==id) return i;
+    return -1;
+}
+uint32_t eng3d_view_create(ENG_3D* ctx) {
+    if (!view_context(ctx)) return 0;
+    for (int i=1;i<ENG_3D_VIEW_SLOTS;++i) if (!ctx->views[i].id) {
+        uint32_t id=view_ticket(); if (!id) return 0;
+        ctx->views[i].id=id;
+        view_camera_read(ctx,&ctx->views[i].camera);
+        return id;
+    }
+    return 0;
+}
+bool eng3d_view_select(ENG_3D* ctx,uint32_t id) {
+    if (!view_context(ctx)) return false;
+    int slot=view_slot(ctx,id);
+    if (slot<0) return false;
+    if ((uint32_t)slot!=ctx->active_view) {
+        view_camera_read(ctx,&ctx->views[ctx->active_view].camera);
+        ctx->active_view=(uint32_t)slot;
+        view_camera_write(ctx,&ctx->views[slot].camera);
+    }
+    return true;
+}
+uint32_t eng3d_view_active(ENG_3D* ctx) {
+    return view_context(ctx)?ctx->views[ctx->active_view].id:0;
+}
+bool eng3d_view_close(ENG_3D* ctx,uint32_t id) {
+    if (!view_context(ctx) || !id) return false;
+    int slot=view_slot(ctx,id); if (slot<1) return false;
+    if ((uint32_t)slot==ctx->active_view && !eng3d_view_select(ctx,0)) return false;
+    view_free_target(&ctx->views[slot].target);
+    memset(&ctx->views[slot],0,sizeof(ctx->views[slot]));
+    return true;
+}
+uint32_t eng3d_view_snapshot(ENG_3D* ctx) {
+    if (!view_context(ctx)) return 0;
+    const ViewportTarget* t=active_target(ctx);
+    /* 旧画素の読出しは可能でも、文書の意味IDは新しい幾何と混ぜない。 */
+    return t->valid && t->geometry_epoch==ctx->geometry_epoch ? t->frame : 0;
+}
+bool eng3d_view_pick_frame(ENG_3D* ctx,uint32_t frame,int x,int y,ENG_3D_ViewPick* out) {
+    return frame && frame==eng3d_view_snapshot(ctx) && eng3d_view_pick(ctx,x,y,out);
 }
 static bool view_allocate(ViewportTarget* t,int w,int h) {
     if (!t->program) {
@@ -291,8 +373,8 @@ static void view_material(ENG_3D* ctx,GLuint prog,const ENG_3D_SurfaceGroup* g) 
     U1F(prog,"metallic",g->metallic); U1F(prog,"roughness",g->roughness);
     bool albedo=g->albedo>0 && texture_ref(ctx,g->albedo), normal=g->normal_map>0 && texture_ref(ctx,g->normal_map);
     U1I(prog,"albedoOn",albedo); U1I(prog,"normalOn",normal);
-    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,albedo?ctx->textures[g->albedo-1]:ctx->viewport.blank);
-    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D,normal?ctx->textures[g->normal_map-1]:ctx->viewport.blank);
+    glActiveTexture(GL_TEXTURE0); glBindTexture(GL_TEXTURE_2D,albedo?ctx->textures[g->albedo-1]:active_target(ctx)->blank);
+    glActiveTexture(GL_TEXTURE1); glBindTexture(GL_TEXTURE_2D,normal?ctx->textures[g->normal_map-1]:active_target(ctx)->blank);
     U1I(prog,"firstTriangle",(int)g->first_triangle); U1I(prog,"triangleCount",(int)g->count);
 }
 static void view_draw_batches(ENG_3D* ctx,ViewportTarget* target,GLuint p,
@@ -347,6 +429,12 @@ bool eng3d_view_render(ENG_3D* ctx,int w,int h,const ENG_3D_ViewOptions* o,
         (o->clip_enabled && (!finite_range(o->clip_plane,4,-1e9f,1e9f) || v3_dot(o->clip_plane,o->clip_plane)<1e-20f)) ||
         !finite_range(ctx->cam_pos,3,-1e9f,1e9f) || !finite_range(ctx->cam_target,3,-1e9f,1e9f) ||
         !(ctx->near_z>0 && ctx->far_z>ctx->near_z && ctx->far_z<=1e12f)) return false;
+    uint64_t pixels=(uint64_t)w*h;
+    for (uint32_t i=0;i<ENG_3D_VIEW_SLOTS;++i) if (i!=ctx->active_view) {
+        ViewportTarget* t=&ctx->views[i].target;
+        if (t->fbo) pixels+=(uint64_t)t->width*t->height;
+    }
+    if (pixels>ENG_3D_VIEW_MAX_PIXELS) return false;
     float direction[3]; v3_sub(direction,ctx->cam_pos,ctx->cam_target);
     if (v3_dot(direction,direction)<1e-12f || (ctx->ortho_height<=0 && !(ctx->fov>0 && ctx->fov<179))) return false;
     uint32_t ids[ENG_3D_VIEW_LIMIT];
@@ -365,8 +453,9 @@ bool eng3d_view_render(ENG_3D* ctx,int w,int h,const ENG_3D_ViewOptions* o,
     uint32_t count=0;
     for (uint32_t i=0;i<n;++i) if(view_visible(vp,find_mesh(ctx,v[i].mesh_id),v+i)) visible[count++]=v[i];
 
+    uint32_t frame=view_ticket(); if(!frame) { free(visible); return false; }
     ViewGLState s; view_save(&s);
-    ViewportTarget* target=&ctx->viewport;
+    ViewportTarget* target=active_target(ctx);
     if (!view_allocate(target,w,h)) { view_restore(&s); free(visible); return false; }
     target->valid=false;
     ENG_3D_ViewStats result={.visible_instances=count,.target_bytes=(uint64_t)w*h*16};
@@ -411,7 +500,7 @@ bool eng3d_view_render(ENG_3D* ctx,int w,int h,const ENG_3D_ViewOptions* o,
     if (ok) {
         if (count) memcpy(target->last,visible,sizeof(*v)*count);
         target->last_count=count; memcpy(target->inverse_vp,inverse,sizeof(inverse)); memcpy(target->vp,vp,sizeof(vp));
-        target->geometry_epoch=ctx->geometry_epoch; target->options=*o; target->valid=true; *stats=result;
+        target->geometry_epoch=ctx->geometry_epoch; target->options=*o; target->frame=frame; target->valid=true; *stats=result;
     } else target->last_count=0; /* 次回はGPU配置データを信用せず全更新 */
     free(visible); return ok;
 }
@@ -423,7 +512,7 @@ static void view_begin_read(const ViewportTarget* t) {
 }
 bool eng3d_view_pick(ENG_3D* ctx,int x,int y,ENG_3D_ViewPick* out) {
     if (!view_context(ctx) || !out) return false;
-    ViewportTarget* t=&ctx->viewport;
+    ViewportTarget* t=active_target(ctx);
     if (!t->valid || x<0 || y<0 || x>=t->width || y>=t->height || glGetError()!=GL_NO_ERROR) return false;
     ViewGLState s; view_save(&s); view_begin_read(t);
     GLuint ids[2]={0}; float depth=1;
@@ -435,7 +524,7 @@ bool eng3d_view_pick(ENG_3D* ctx,int x,int y,ENG_3D_ViewPick* out) {
 }
 bool eng3d_view_rgba(ENG_3D* ctx,int x,int y,int w,int h,uint8_t* out,size_t bytes) {
     if (!view_context(ctx) || !out) return false;
-    ViewportTarget* t=&ctx->viewport;
+    ViewportTarget* t=active_target(ctx);
     if (!t->valid || w<=0 || h<=0 || x<0 || y<0 || w>t->width || h>t->height ||
         x>t->width-w || y>t->height-h || bytes!=(size_t)w*h*4 || glGetError()!=GL_NO_ERROR) return false;
     ViewGLState s; view_save(&s); view_begin_read(t);
@@ -473,8 +562,8 @@ static bool png_chunk(FILE* f,const char type[4],const uint8_t* p,size_t n) {
            (!n || fwrite(p,1,n,f)==n) && fwrite(crc,1,4,f)==4;
 }
 bool eng3d_view_save_png(ENG_3D* ctx,const char* path) {
-    if (!view_context(ctx) || !path || !*path || !ctx->viewport.valid) return false;
-    int w=ctx->viewport.width,h=ctx->viewport.height;
+    if (!view_context(ctx) || !path || !*path || !active_target(ctx)->valid) return false;
+    int w=active_target(ctx)->width,h=active_target(ctx)->height;
     size_t stride=(size_t)w*4,pixels=stride*h,raw=(stride+1)*h;
     uint8_t* rgba=malloc(pixels);
     size_t capacity=2+raw+5*((raw+65534)/65535)+4;
@@ -507,7 +596,7 @@ bool eng3d_view_save_png(ENG_3D* ctx,const char* path) {
 bool eng3d_view_world(ENG_3D* ctx,int x,int y,double world[3]) {
     ENG_3D_ViewPick p;
     if(!world || !eng3d_view_pick(ctx,x,y,&p) || !p.object_id) return false;
-    ViewportTarget* t=&ctx->viewport;
+    ViewportTarget* t=active_target(ctx);
     double ndc[4]={2*(x+.5)/t->width-1,1-2*(y+.5)/t->height,2*(double)p.depth-1,1}, result[4]={0};
     for(int r=0;r<4;++r) for(int c=0;c<4;++c)result[r]+=t->inverse_vp[c*4+r]*ndc[c];
     if(!isfinite(result[3])||fabs(result[3])<1e-20)return false;
@@ -516,7 +605,7 @@ bool eng3d_view_world(ENG_3D* ctx,int x,int y,double world[3]) {
 }
 int eng3d_view_objects(ENG_3D* ctx,int x,int y,int w,int h,uint32_t* ids,uint32_t cap) {
     if(!view_context(ctx) || !ids || cap>ENG_3D_VIEW_LIMIT)return -1;
-    ViewportTarget* t=&ctx->viewport;
+    ViewportTarget* t=active_target(ctx);
     if(!t->valid||w<=0||h<=0||x<0||y<0||w>t->width||h>t->height||x>t->width-w||y>t->height-h ||
         glGetError()!=GL_NO_ERROR)return -1;
     size_t pixels=(size_t)w*h;
@@ -556,7 +645,7 @@ static bool feature_project(const ViewportTarget* t,const ENG_3D_ViewInstance* v
 /* 候補点の投影場所に明らかな手前の面があるなら除外する。ラスタ化された
  * 境界や深度精度のため候補であり、正確なCAD幾何参照を保証しない。 */
 static bool feature_visible_at(ENG_3D* ctx,const double world[3],const double screen[2]) {
-    ViewportTarget* t=&ctx->viewport;
+    ViewportTarget* t=active_target(ctx);
     if(!(screen[0]>=0&&screen[0]<t->width&&screen[1]>=0&&screen[1]<t->height))return false;
     ENG_3D_ViewPick pixel;
     if(!eng3d_view_pick(ctx,(int)screen[0],(int)screen[1],&pixel))return false;
@@ -568,7 +657,7 @@ static bool feature_visible_at(ENG_3D* ctx,const double world[3],const double sc
 static bool view_feature_impl(ENG_3D* ctx,int x,int y,double tol,bool semantic,ENG_3D_ViewFeature* feature) {
     ENG_3D_ViewPick hit;
     if(!feature || !(tol>=0&&tol<=64) || !eng3d_view_pick(ctx,x,y,&hit) || !hit.object_id)return false;
-    ViewportTarget* t=&ctx->viewport;
+    ViewportTarget* t=active_target(ctx);
     if(t->geometry_epoch!=ctx->geometry_epoch)return false;
     const ENG_3D_ViewInstance* v=NULL;
     for(uint32_t i=0;i<t->last_count;++i)if(t->last[i].object_id==hit.object_id){v=t->last+i;break;}

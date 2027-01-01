@@ -12,7 +12,7 @@
 #include <stdio.h>
 int main(void) {
     int bad = 0;
-    ENG_3D *s = eng3d_create("Scene regression", 96, 96);
+    ENG_3D *s = eng3d_create_hidden(96, 96);
     if (!s) return 1;
     ENG_3D_NodeID parent = eng3d_node_create(s), child = eng3d_node_create(s);
     eng3d_node_pos(s, parent, 5, 0, 0);
