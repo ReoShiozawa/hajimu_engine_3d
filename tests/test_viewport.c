@@ -20,7 +20,7 @@ static ENG_3D_ViewInstance place(ENG_3D_MeshID id,uint32_t object,float x,float 
 }
 int main(int argc,char** argv) {
     int failures=0;
-    ENG_3D* ctx=eng3d_create("Offscreen viewport tests",128,128); if(!ctx) return 2;
+    ENG_3D* ctx=eng3d_create_hidden(128,128); if(!ctx) return 2;
     printf("renderer %s\n",glGetString(GL_RENDERER));
     ENG_3D_DisplayVertex verts[]={
         {{-.5,-.5,0},{0,0,1},{1,1,1,1}},{{.5,-.5,0},{0,0,1},{1,1,1,1}},

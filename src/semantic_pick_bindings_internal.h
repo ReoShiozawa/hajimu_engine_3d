@@ -36,3 +36,11 @@ static Value p_cycle_pick(int argc,Value* a) {
     }
     return view_numbers(result,1+7*n);
 }
+
+static Value p_semantic_pick_frame(int argc,Value* a) {
+    uint32_t frame,x,y; float tol; ENG_3D_SemanticPick p;
+    if(argc!=4||!exact_uint(a,UINT32_MAX,&frame)||!exact_uint(a+1,4095,&x)||!exact_uint(a+2,4095,&y)||
+       !finite_component(a+3,&tol)||!eng3d_view_semantic_pick_frame(g_ctx,frame,(int)x,(int)y,tol,&p)) return vNULL();
+    return view_numbers((double[]){p.display.object_id,p.face_id,p.display.kind,p.feature_id,p.display.triangle,
+                 p.display.world[0],p.display.world[1],p.display.world[2],p.display.pixel_distance},9);
+}

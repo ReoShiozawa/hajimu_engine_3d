@@ -16,7 +16,7 @@ bool eng3d_mesh_semantics(ENG_3D* ctx,ENG_3D_MeshID id,const uint32_t* face,uint
 bool eng3d_view_semantic_pick(ENG_3D* ctx,int x,int y,double tol,ENG_3D_SemanticPick* out) {
     ENG_3D_ViewFeature f;
     if(!out||!view_feature_impl(ctx,x,y,tol,true,&f))return false;
-    Mesh3D* m=NULL;ViewportTarget* t=&ctx->viewport;
+    Mesh3D* m=NULL;ViewportTarget* t=active_target(ctx);
     for(uint32_t i=0;i<t->last_count;++i)if(t->last[i].object_id==f.object_id){m=find_mesh(ctx,t->last[i].mesh_id);break;}
     if(!m||!m->semantic_faces)return false;
     uint32_t face=m->semantic_faces[f.triangle],feature=face;
@@ -131,7 +131,7 @@ static void cycle_add(ENG_3D_CycleHit* out,uint32_t* n,uint32_t cap,bool* overfl
 }
 int eng3d_view_cycle(ENG_3D* ctx,int x,int y,bool include_backfaces,ENG_3D_CycleHit* out,uint32_t cap,bool* overflow) {
     if(!ctx||!out||!overflow||!cap||cap>256)return -1;
-    ViewportTarget* t=&ctx->viewport;
+    ViewportTarget* t=active_target(ctx);
     if(!t->valid||t->geometry_epoch!=ctx->geometry_epoch||x<0||y<0||x>=t->width||y>=t->height)return -1;
     double origin[3],farPoint[3],direction[3];if(!cycle_ndc(t,x,y,-1,origin)||!cycle_ndc(t,x,y,1,farPoint))return -1;
     for(int k=0;k<3;++k)direction[k]=farPoint[k]-origin[k];
@@ -169,4 +169,9 @@ int eng3d_view_cycle(ENG_3D* ctx,int x,int y,bool include_backfaces,ENG_3D_Cycle
     }
     qsort(candidates,n,sizeof(candidates[0]),cycle_compare);memcpy(out,candidates,n*sizeof(candidates[0]));
     *overflow=truncated;return (int)n;
+}
+
+bool eng3d_view_semantic_pick_frame(ENG_3D* ctx,uint32_t frame,int x,int y,double tol,
+                                     ENG_3D_SemanticPick* out) {
+    return frame && frame==eng3d_view_snapshot(ctx) && eng3d_view_semantic_pick(ctx,x,y,tol,out);
 }

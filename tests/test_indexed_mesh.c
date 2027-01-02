@@ -19,7 +19,7 @@ static void pixel(int x,int y,unsigned char out[4]) {
 }
 int main(void) {
     int failures=0;
-    ENG_3D* ctx=eng3d_create("Indexed mesh regression",128,128);
+    ENG_3D* ctx=eng3d_create_hidden(128,128);
     if (!ctx) return 1;
     printf("Renderer: %s\n",(const char*)glGetString(GL_RENDERER));
     ENG_3D_DisplayVertex v[4]={vertex(-.8f,-.8f,0,1,0),vertex(.8f,-.8f,0,1,0),
